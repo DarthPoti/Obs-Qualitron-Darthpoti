@@ -1,1 +1,72 @@
-# Obs-Qualitron-Darthpoti
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/qualitron-portada-fondo-oscuro-1280x640.png">
+    <img src="assets/qualitron-portada-fondo-claro-1280x640.png" alt="Qualitron by DarthPoti" width="640">
+  </picture>
+</p>
+
+# Qualitron by DarthPoti
+
+**Plugin de OBS Studio que, al empezar tu directo de Twitch, comprueba en menos de 3 segundos si tus espectadores pueden elegir calidad y te lo dice con un semáforo.** Desde el mismo panel cambias el título, la categoría, las etiquetas y el idioma de tu directo.
+
+¿Te ha pasado que inicias directo y solo se puede ver en «Original»? Twitch no siempre da **calidades** (1080p, 720p, 480p...) a los canales que no son Partner, y los espectadores con conexión justa se van. Normalmente toca ir al canal a mirarlo y, si no hay, parar y volver a empezar el directo hasta que salgan. Qualitron lo hace por ti.
+
+Autor: **DarthPoti** · Versión: **1.0.0** · Licencia: GPL-3.0-or-later · **Windows 10/11, macOS 11+ (Apple Silicon e Intel) y Linux x86_64** · OBS Studio 30 o superior
+
+## Características
+
+- **Semáforo de calidades** en un panel de OBS: verde si hay calidades, rojo si solo está la original, ámbar mientras comprueba.
+- **Rápido:** empieza a mirar a los 2 segundos de iniciar la transmisión y repite cada segundo hasta que Twitch publica tu directo. La comprobación en sí tarda menos de 3 segundos.
+- **Reinicio del directo** con un botón o **automático** (con el número máximo de intentos que elijas y 8 segundos para cancelarlo antes de cada reinicio).
+- **Información del directo** como en Twitch: título, categoría (con búsqueda mientras escribes), etiquetas, idioma, contenido de marca y clasificación del contenido. Muestra también si estás en directo, tus espectadores y el tiempo en directo.
+- **Conexión con Twitch con un código** (como en una tele), sin contraseñas en OBS. Solo pide permiso para cambiar la información del directo.
+- Funciona **sin conectar la cuenta** si solo quieres el semáforo: escribe tu canal en «Ajustes del semáforo».
+- **Guía dentro de OBS** con imágenes y botones Atrás/Siguiente la primera vez y con las **novedades** tras cada actualización (Herramientas › Qualitron).
+- **Actualizaciones desde OBS:** avisa si hay versión nueva. En Windows la descarga, comprueba su huella SHA-256 y la instala; en Mac y Linux abre la página de descarga.
+- En español e inglés.
+
+## Cómo comprueba las calidades
+
+Twitch no ofrece ninguna forma oficial de consultar las calidades de un directo. Qualitron abre, en una fuente de navegador privada de OBS que **no sale en tu directo ni suena**, el [reproductor oficial de Twitch para webs](https://dev.twitch.tv/docs/embed/video-and-clips/), silenciado, y le pregunta qué calidades ofrece (`getQualities`), igual que lo vería un espectador. En cuanto lo sabe, lo cierra. Mientras está abierto puede contar como un espectador durante unos segundos.
+
+La página del reproductor la sirve el propio plugin solo para tu equipo (`http://localhost`, nunca hacia la red).
+
+**Consejo:** con **Enhanced Broadcasting** (OBS › Ajustes › Emisión) tu equipo envía las calidades y Twitch las muestra siempre, si tu tarjeta gráfica lo admite.
+
+## Instalación
+
+Descarga la última versión en [Releases](../../releases) y sigue la [guía de instalación](GUIA-INSTALACION.md).
+
+- **Windows:** `Qualitron-X.Y.Z-windows-x64-instalador.exe` (o el .zip para copiarlo a mano).
+- **macOS:** `Qualitron-X.Y.Z-macos.zip`, doble clic en `instalar.command`.
+- **Linux:** `Qualitron-X.Y.Z-linux-x86_64.tar.gz`, ejecuta `instalar.sh`.
+
+Necesita la fuente **Navegador** de OBS (viene con OBS de obsproject.com en los tres sistemas).
+
+## Uso rápido
+
+1. Abre OBS: verás el panel **Qualitron** (si no, menú **Paneles › Qualitron**).
+2. Pulsa **Conectar con Twitch**, escribe el código en la página que se abre y pulsa **Autorizar**.
+3. Cambia título, categoría o etiquetas si quieres y pulsa **Guardar en Twitch**.
+4. Inicia la transmisión y mira el semáforo. Si sale en rojo, pulsa **Reiniciar directo** o activa el reinicio automático en **Ajustes del semáforo**.
+
+## Privacidad
+
+- La conexión con Twitch se guarda solo en tu equipo, en la carpeta de ajustes de OBS (`plugin_config/qualitron/cuenta.json`). «Desconectar» la borra y retira el permiso en Twitch.
+- Qualitron solo habla con Twitch (API oficial y reproductor) y con GitHub (para avisar de versiones nuevas). No envía datos a nadie más.
+
+## Compilar
+
+Ver `scripts/` (Windows se compila con MinGW desde Linux y el panel con MSVC; macOS con clang; Linux con gcc, `libobs-dev`, `libcurl` y `qt6-base-dev`). Cada versión se compila sola en GitHub Actions. Pruebas: `tests/test_qualities.c` (lista de calidades y servidor local) y `tests/e2e-navegador.js` (servidor + página + reproductor de Twitch real con Playwright).
+
+## Uso de IA (transparencia)
+
+Qualitron se ha desarrollado con ayuda sustancial de un asistente de programación con IA (Claude, de Anthropic). La IA generó, siguiendo mis indicaciones, gran parte del código en C y C++/Qt, la página del comprobador, los scripts de compilación, el instalador, las pruebas automáticas, las imágenes de la guía y el icono provisional. Yo (DarthPoti) he definido las funciones y el diseño, lo pruebo en OBS Studio 33 y me encargo de mantenerlo y de atender los fallos que se reporten.
+
+*Qualitron was developed with substantial help from an AI coding assistant (Anthropic's Claude). Under my direction, AI generated most of the C and C++/Qt code, the checker page, build scripts, installer, automated tests, guide images and the provisional icon. I (DarthPoti) defined the features and design, test it in OBS Studio 33, and maintain it and handle bug reports.*
+
+## Licencia
+
+GPL-3.0-or-later. Copyright (C) 2026 DarthPoti.
+
+Qualitron no está afiliado ni respaldado por Twitch. Twitch es una marca de Twitch Interactive, Inc.

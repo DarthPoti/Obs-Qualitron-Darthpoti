@@ -1,0 +1,122 @@
+/*
+ * Qualitron by DarthPoti - panel de Qualitron (Qt)
+ * Copyright (C) 2026 DarthPoti
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Interfaz en C del panel (dock): semaforo de calidades arriba e
+ * informacion del directo (titulo, categoria, etiquetas, idioma...) debajo.
+ * En macOS y Linux se compila dentro del plugin; en Windows va en
+ * qualitron-ui.dll (MSVC, como el Qt de OBS) junto con la ventana de la guia.
+ */
+#pragma once
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(_WIN32) && defined(QL_UI_DLL)
+#define QL_UI_API __declspec(dllexport)
+#else
+#define QL_UI_API
+#endif
+
+#define QL_UI_ABI 2
+
+/* luces del semaforo */
+enum ql_light {
+	QL_LIGHT_OFF = 0,      /* gris: sin directo / sin comprobar */
+	QL_LIGHT_CHECKING = 1, /* ambar fijo: comprobando */
+	QL_LIGHT_GREEN = 2,    /* verde: hay calidades */
+	QL_LIGHT_RED = 3,      /* rojo: solo la calidad original */
+	QL_LIGHT_RESTART = 4,  /* ambar parpadeando: reiniciando el directo */
+};
+
+/* cuenta de Twitch */
+enum ql_account {
+	QL_ACCOUNT_OFF = 0,     /* sin conectar */
+	QL_ACCOUNT_WAITING = 1, /* esperando a que escriba el codigo en Twitch */
+	QL_ACCOUNT_ON = 2,      /* conectada */
+	QL_ACCOUNT_BUSY = 3,    /* conectando / comprobando */
+};
+
+struct ql_dock_settings {
+	char channel[64]; /* canal de Twitch (vacio = el de la cuenta conectada) */
+	int auto_restart; /* reiniciar el directo si no hay calidades */
+	int max_restarts; /* reinicios como maximo (1-10) */
+	int wait_seconds; /* segundos tras empezar el directo antes de mirar */
+};
+
+/* informacion del directo, como la da y la recibe Twitch */
+struct ql_stream_info {
+	char title[512];
+	char category[256];
+	char category_id[32];
+	char tags[640];     /* separadas por comas */
+	char language[16];  /* "es", "en", "other"... */
+	int branded;        /* contenido de marca */
+	char labels[256];   /* clasificacion del contenido activada: ids separados por comas */
+	int live;           /* en directo ahora */
+	int viewers;        /* espectadores (si live) */
+	char started_at[32]; /* hora de inicio ISO 8601 (si live) */
+};
+
+struct ql_dock_callbacks {
+	/* textos traducidos ("Panel.Titulo" -> "Título") */
+	const char *(*text)(const char *key);
+	/* semaforo */
+	void (*check_now)(void *data);
+	void (*restart_now)(void *data);
+	void (*cancel_restart)(void *data);
+	void (*settings_changed)(void *data, const struct ql_dock_settings *s);
+	/* cuenta e informacion del directo */
+	void (*twitch_connect)(void *data);
+	void (*twitch_cancel)(void *data);
+	void (*twitch_disconnect)(void *data);
+	void (*info_reload)(void *data);
+	void (*info_save)(void *data, const struct ql_stream_info *info);
+	void (*category_search)(void *data, const char *query);
+	void *data;
+};
+
+/* Crea el panel (desde el hilo de la interfaz) y devuelve el QWidget* para
+ * obs_frontend_add_dock_by_id. footer: "Qualitron 1.0.0 by DarthPoti". */
+QL_UI_API void *ql_dock_create(int abi, const char *footer, const struct ql_dock_settings *initial,
+			       const struct ql_dock_callbacks *cb);
+typedef void *(*ql_dock_create_fn)(int abi, const char *footer, const struct ql_dock_settings *initial,
+				   const struct ql_dock_callbacks *cb);
+
+/* Las siguientes se pueden llamar desde cualquier hilo (copian los datos). */
+
+/* Semaforo. can_restart: boton "Reiniciar directo"; restart_pending: boton
+ * "Cancelar reinicio". */
+QL_UI_API void ql_dock_update(int abi, int light, const char *title, const char *detail, int can_restart,
+			      int restart_pending);
+typedef void (*ql_dock_update_fn)(int abi, int light, const char *title, const char *detail, int can_restart,
+				  int restart_pending);
+
+/* Cuenta. code/url solo con QL_ACCOUNT_WAITING; message: texto de ayuda o
+ * error (puede ser NULL). */
+QL_UI_API void ql_dock_set_account(int abi, int state, const char *login, const char *code, const char *url,
+				   const char *message);
+typedef void (*ql_dock_set_account_fn)(int abi, int state, const char *login, const char *code, const char *url,
+				       const char *message);
+
+/* Rellena el formulario con lo que hay en Twitch. */
+QL_UI_API void ql_dock_set_info(int abi, const struct ql_stream_info *info);
+typedef void (*ql_dock_set_info_fn)(int abi, const struct ql_stream_info *info);
+
+/* Resultado de buscar categorias: nombres e ids separados por '\n'. */
+QL_UI_API void ql_dock_set_categories(int abi, const char *query, const char *names, const char *ids);
+typedef void (*ql_dock_set_categories_fn)(int abi, const char *query, const char *names, const char *ids);
+
+/* Mensaje bajo el formulario ("Guardado", errores...). error: en rojo. */
+QL_UI_API void ql_dock_set_message(int abi, const char *message, int error);
+typedef void (*ql_dock_set_message_fn)(int abi, const char *message, int error);
+
+/* Muestra el panel si esta oculto (primera instalacion). Hilo de la interfaz. */
+QL_UI_API void ql_dock_reveal(int abi);
+typedef void (*ql_dock_reveal_fn)(int abi);
+
+#ifdef __cplusplus
+}
+#endif

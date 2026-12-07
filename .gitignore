@@ -1,0 +1,12 @@
+build/
+*.o
+*.dll
+*.exe
+*.zip
+harness
+test_easing
+capturas/
+deps/
+tools/guia/*.html
+tools/guia/*.ttf
+tools/guia/*.png
