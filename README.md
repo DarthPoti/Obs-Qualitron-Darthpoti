@@ -11,7 +11,7 @@
 
 ¿Te ha pasado que inicias directo y solo se puede ver en «Original»? Twitch no siempre da **calidades** (1080p, 720p, 480p...) a los canales que no son Partner, y los espectadores con conexión justa se van. Normalmente toca ir al canal a mirarlo y, si no hay, parar y volver a empezar el directo hasta que salgan. Qualitron lo hace por ti.
 
-Autor: **DarthPoti** · Versión: **1.0.1** · Licencia: GPL-3.0-or-later · **Windows 10/11, macOS 11+ (Apple Silicon e Intel) y Linux x86_64** · OBS Studio 30 o superior
+Autor: **DarthPoti** · Versión: **1.0.2** · Licencia: GPL-3.0-or-later · **Windows 10/11, macOS 11+ (Apple Silicon e Intel) y Linux x86_64** · OBS Studio 30 o superior
 
 ## Características
 
@@ -27,7 +27,7 @@ Autor: **DarthPoti** · Versión: **1.0.1** · Licencia: GPL-3.0-or-later · **W
 
 ## Cómo comprueba las calidades
 
-Twitch no ofrece ninguna forma oficial de consultar las calidades de un directo. Qualitron abre, en una fuente de navegador privada de OBS que **no sale en tu directo ni suena**, el [reproductor oficial de Twitch para webs](https://dev.twitch.tv/docs/embed/video-and-clips/), silenciado, y le pregunta qué calidades ofrece (`getQualities`), igual que lo vería un espectador. En cuanto lo sabe, lo cierra. Mientras está abierto puede contar como un espectador durante unos segundos.
+Twitch no ofrece ninguna forma oficial de consultar las calidades de un directo. Qualitron abre, en una fuente de navegador privada de OBS que **no sale en tu directo ni suena**, el [reproductor oficial de Twitch para webs](https://dev.twitch.tv/docs/embed/video-and-clips/), silenciado y sin reproducir, y le pregunta qué calidades ofrece (`getQualities`), igual que lo vería un espectador. El reproductor se deja preparado desde que abres OBS (arrancarlo es lo que más tarda, sobre todo en algunos Mac), así que al empezar el directo la comprobación tarda menos de un segundo en cuanto Twitch publica tu directo. Como no reproduce el vídeo, apenas gasta conexión.
 
 La página del reproductor la sirve el propio plugin solo para tu equipo (`http://localhost`, nunca hacia la red).
 

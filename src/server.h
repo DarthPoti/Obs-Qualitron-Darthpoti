@@ -10,8 +10,9 @@
 #include <stddef.h>
 
 /* path: ruta pedida sin la consulta ("/resultado"); query: lo que va tras
- * '?' ya sin decodificar (puede ser ""). */
-typedef void (*ql_server_result_cb)(const char *path, const char *query, void *data);
+ * '?' ya sin decodificar (puede ser ""). Para "/orden" puede devolver un
+ * texto reservado con malloc que se manda como respuesta (NULL = nada). */
+typedef char *(*ql_server_result_cb)(const char *path, const char *query, void *data);
 
 /* Arranca el servidor en un puerto libre. html = pagina a servir en
  * /comprobador.html (se copia). Devuelve el puerto o 0 si falla. */

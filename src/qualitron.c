@@ -34,7 +34,7 @@
 
 #define WAIT_LIVE_S 90      /* lo que la pagina sigue esperando a que Twitch te vea en directo */
 #define PAGE_WAIT_S 10      /* lo que puede tardar en abrirse la pagina del comprobador */
-#define CHECK_LIMIT_S 20    /* lo maximo que se espera al reproductor si ya estas en directo */
+#define CHECK_LIMIT_S 60    /* lo maximo que se espera al reproductor (en algunos Mac tarda 25 s en arrancar) */
 #define RECHECK_S 15         /* segunda mirada antes de dar el rojo */
 #define RESTART_COUNTDOWN_S 8 /* tiempo para cancelar el reinicio automatico */
 #define RESTART_PAUSE_S 5    /* pausa entre parar y volver a empezar */
@@ -51,7 +51,10 @@ static struct {
 	bool page_ok;        /* la pagina del comprobador ha llegado a ejecutarse */
 	uint64_t page_check_at; /* si para entonces no ha dado senales, algo la bloquea */
 	int page_retries;
-	char check_url[512];
+	int order_limit, order_wait; /* lo que se le pasa a la pagina con la orden */
+	char browser_channel[64];    /* canal de la pagina abierta ("" = ninguna) */
+	int browser_gen;             /* para descartar aperturas ya viejas */
+	bool warm_pending;           /* abrir la pagina en cuanto se pueda */
 	int rechecks, restarts_done;
 	bool restarting; /* hemos parado el directo y toca volver a empezarlo */
 	bool we_started; /* el proximo "directo iniciado" lo hemos pedido nosotros */
@@ -239,19 +242,19 @@ static void ui_destroy_browser(void *param)
 	}
 }
 
-struct check_req {
-	int id;
+struct browser_req {
+	int gen;
 	char url[512];
 };
 
 static void ui_create_browser(void *param)
 {
-	struct check_req *r = param;
-	ui_destroy_browser(NULL);
+	struct browser_req *r = param;
 	pthread_mutex_lock(&q.mtx);
-	bool current = q.checking && q.check_id == r->id;
+	bool current = q.browser_gen == r->gen;
 	pthread_mutex_unlock(&q.mtx);
 	if (current) {
+		ui_destroy_browser(NULL);
 		obs_data_t *s = obs_data_create();
 		obs_data_set_string(s, "url", r->url);
 		obs_data_set_bool(s, "is_local_file", false);
@@ -273,6 +276,26 @@ static void ui_create_browser(void *param)
 		}
 	}
 	bfree(r);
+}
+
+/* con el candado puesto: abre (o vuelve a abrir) la pagina del comprobador
+ * para un canal y la deja abierta, con el reproductor preparado */
+static void open_browser(const char *channel)
+{
+	struct browser_req *r = bzalloc(sizeof(*r));
+	r->gen = ++q.browser_gen;
+	snprintf(q.browser_channel, sizeof(q.browser_channel), "%s", channel);
+	snprintf(r->url, sizeof(r->url), "http://localhost:%d/comprobador.html?canal=%s", q.port, channel);
+	blog(LOG_INFO, "[Qualitron] preparo el reproductor de Twitch del canal «%s» (oculto, sin reproducir)", channel);
+	obs_queue_task(OBS_TASK_UI, ui_create_browser, r, false);
+}
+
+/* con el candado puesto */
+static void close_browser(void)
+{
+	q.browser_gen++;
+	q.browser_channel[0] = 0;
+	obs_queue_task(OBS_TASK_UI, ui_destroy_browser, NULL, false);
 }
 
 static void ui_stop_stream(void *param)
@@ -303,10 +326,7 @@ static void schedule_check(int seconds)
 static void cancel_all(void)
 {
 	q.check_at = q.timeout_at = q.stop_at = q.start_at = 0;
-	if (q.checking) {
-		q.checking = false;
-		obs_queue_task(OBS_TASK_UI, ui_destroy_browser, NULL, false);
-	}
+	q.checking = false;
 }
 
 /* con el candado puesto */
@@ -326,27 +346,28 @@ static void begin_check(void)
 		set_status(QL_LIGHT_OFF, T_("Estado.Error"), T_("Estado.SinServidor"), false, false);
 		return;
 	}
-	struct check_req *r = bzalloc(sizeof(*r));
-	r->id = ++q.check_id;
+	++q.check_id;
 	/* en directo: la pagina sigue mirando cada segundo hasta que Twitch
 	 * publique el directo (tarda unos segundos tras empezar) */
 	int wait_live = q.streaming ? WAIT_LIVE_S : 0;
 	int limit = wait_live + CHECK_LIMIT_S;
-	snprintf(r->url, sizeof(r->url), "http://localhost:%d/comprobador.html?canal=%s&id=%d&limite=%d&reintentar=%d",
-		 q.port, channel, r->id, limit, wait_live);
+	q.order_limit = limit;
+	q.order_wait = wait_live;
+	/* normalmente la pagina ya esta abierta y preparada desde que se abrio
+	 * OBS: solo recoge la orden. Si no (o es otro canal), se abre ahora. */
+	if (strcmp(q.browser_channel, channel) != 0)
+		open_browser(channel);
 	q.checking = true;
 	q.check_started = os_gettime_ns();
 	q.page_ok = false;
 	q.page_retries = 0;
 	q.page_check_at = q.check_started + (uint64_t)PAGE_WAIT_S * SEC;
-	snprintf(q.check_url, sizeof(q.check_url), "%s", r->url);
 	q.timeout_at = q.check_started + (uint64_t)(limit + 10) * SEC;
 
 	struct dstr t = {0};
 	dstr_printf(&t, T_("Estado.Comprobando.Detalle"), channel);
 	set_status(QL_LIGHT_CHECKING, T_("Estado.Comprobando"), t.array, false, false);
 	dstr_free(&t);
-	obs_queue_task(OBS_TASK_UI, ui_create_browser, r, false);
 }
 
 /* con el candado puesto: solo la original */
@@ -378,7 +399,7 @@ static void handle_red(const char *summary)
 	dstr_free(&d);
 }
 
-static void on_result(const char *path, const char *query, void *data)
+static char *on_result(const char *path, const char *query, void *data)
 {
 	(void)path;
 	(void)data;
@@ -389,10 +410,26 @@ static void on_result(const char *path, const char *query, void *data)
 
 	pthread_mutex_lock(&q.mtx);
 	if (strcmp(path, "/comprobador.html") == 0) {
-		blog(LOG_INFO, "[Qualitron] el navegador ha pedido la pagina del comprobador (id %s)", id);
+		blog(LOG_INFO, "[Qualitron] el navegador ha pedido la pagina del comprobador");
 		pthread_mutex_unlock(&q.mtx);
 		bfree(list);
-		return;
+		return NULL;
+	}
+	if (strcmp(path, "/orden") == 0) {
+		/* la pagina pregunta cada 250 ms si hay que comprobar algo */
+		char last[16], *order = NULL;
+		ql_query_get(query, "ultimo", last, sizeof(last));
+		if (q.checking && q.check_id > atoi(last)) {
+			if (!q.page_ok)
+				blog(LOG_INFO, "[Qualitron] la pagina recoge la comprobacion %d", q.check_id);
+			q.page_ok = true;
+			order = malloc(96);
+			if (order)
+				snprintf(order, 96, "id=%d&limite=%d&reintentar=%d", q.check_id, q.order_limit, q.order_wait);
+		}
+		pthread_mutex_unlock(&q.mtx);
+		bfree(list);
+		return order;
 	}
 	if (strcmp(path, "/aviso") == 0) {
 		char paso[32], detalle[320], ms[16];
@@ -400,16 +437,22 @@ static void on_result(const char *path, const char *query, void *data)
 		ql_query_get(query, "detalle", detalle, sizeof(detalle));
 		ql_query_get(query, "ms", ms, sizeof(ms));
 		blog(LOG_INFO, "[Qualitron] comprobador (id %s, %s ms): %s %s", id, ms, paso, detalle);
-		if (q.checking && atoi(id) == q.check_id)
+		if (q.checking && atoi(id) == q.check_id) {
 			q.page_ok = true;
+			if (strcmp(paso, "lento") == 0 && q.light == QL_LIGHT_CHECKING) {
+				char title[256];
+				snprintf(title, sizeof(title), "%s", q.title);
+				set_status(QL_LIGHT_CHECKING, title, T_("Estado.Lento.Detalle"), false, false);
+			}
+		}
 		pthread_mutex_unlock(&q.mtx);
 		bfree(list);
-		return;
+		return NULL;
 	}
 	if (!q.checking || atoi(id) != q.check_id) {
 		pthread_mutex_unlock(&q.mtx);
 		bfree(list);
-		return;
+		return NULL;
 	}
 	q.page_ok = true;
 	if (strcmp(estado, "esperando") == 0) {
@@ -417,11 +460,13 @@ static void on_result(const char *path, const char *query, void *data)
 		set_status(QL_LIGHT_CHECKING, T_("Estado.Esperando"), T_("Estado.Esperando.Detalle"), false, false);
 		pthread_mutex_unlock(&q.mtx);
 		bfree(list);
-		return;
+		return NULL;
 	}
 	q.checking = false;
 	q.timeout_at = 0;
-	obs_queue_task(OBS_TASK_UI, ui_destroy_browser, NULL, false);
+	/* si algo ha fallado, la proxima vez se abre una pagina nueva */
+	if (strcmp(estado, "error") == 0 || strcmp(estado, "sinpagina") == 0 || strcmp(estado, "timeout") == 0)
+		close_browser();
 
 	int n = ql_count_qualities(list, summary, sizeof(summary), T_("Original"));
 	char ms[16];
@@ -452,6 +497,7 @@ static void on_result(const char *path, const char *query, void *data)
 	}
 	pthread_mutex_unlock(&q.mtx);
 	bfree(list);
+	return NULL;
 }
 
 static void *timer_thread(void *arg)
@@ -468,6 +514,13 @@ static void *timer_thread(void *arg)
 			q.check_at = 0;
 			begin_check();
 		}
+		if (q.warm_pending) {
+			q.warm_pending = false;
+			char channel[64];
+			get_channel(channel, sizeof(channel));
+			if (channel[0] && q.port && !q.browser_channel[0] && obs_source_get_display_name("browser_source"))
+				open_browser(channel);
+		}
 		if (q.checking && !q.page_ok && q.page_check_at && now >= q.page_check_at) {
 			/* la pagina no ha dado ninguna senal: se abre otra vez y, si sigue
 			 * igual, se avisa en vez de quedarse en ambar */
@@ -476,13 +529,14 @@ static void *timer_thread(void *arg)
 				q.page_check_at = now + (uint64_t)PAGE_WAIT_S * SEC;
 				blog(LOG_WARNING, "[Qualitron] la pagina del comprobador no responde en %d s; la abro otra vez",
 				     PAGE_WAIT_S);
-				struct check_req *r = bzalloc(sizeof(*r));
-				r->id = q.check_id;
-				snprintf(r->url, sizeof(r->url), "%s", q.check_url);
-				obs_queue_task(OBS_TASK_UI, ui_create_browser, r, false);
+				char channel[64];
+				snprintf(channel, sizeof(channel), "%s", q.browser_channel);
+				if (!channel[0])
+					get_channel(channel, sizeof(channel));
+				open_browser(channel);
 			} else {
 				q.page_check_at = 0;
-				blog(LOG_WARNING, "[Qualitron] la pagina del comprobador (%s) no ha llegado a abrirse", q.check_url);
+				blog(LOG_WARNING, "[Qualitron] la pagina del comprobador no ha llegado a abrirse (puerto %d)", q.port);
 				pthread_mutex_unlock(&q.mtx);
 				char query[64];
 				snprintf(query, sizeof(query), "id=%d&estado=sinpagina", q.check_id);
@@ -641,11 +695,22 @@ static void on_event(enum obs_frontend_event ev, void *data)
 		break;
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		/* para las pruebas automaticas (CI): comprobar nada mas abrir OBS */
-		if (getenv("QUALITRON_PRUEBA_COMPROBAR"))
-			schedule_check(1);
+		/* QUALITRON_PRUEBA_COMPROBAR=segundos: comprobar al abrir OBS */
+		if (getenv("QUALITRON_PRUEBA_COMPROBAR")) {
+			int secs = atoi(getenv("QUALITRON_PRUEBA_COMPROBAR"));
+			schedule_check(secs > 0 ? secs : 1);
+		}
+		{
+			/* preparar ya el reproductor (lo lento) para que al empezar el
+			 * directo la comprobacion sea casi inmediata. Desde el hilo del
+			 * temporizador: aqui (hilo de la interfaz) no se puede esperar. */
+			q.warm_pending = true;
+			kick();
+		}
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		cancel_all();
+		close_browser();
 		q.restarting = false;
 		break;
 	default:
