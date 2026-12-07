@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<!--
+  Qualitron by DarthPoti - comprobador de calidades
+  Copyright (C) 2026 DarthPoti
+  SPDX-License-Identifier: GPL-3.0-or-later
+
+  OBS abre esta pagina en una fuente de navegador privada (no sale en el
+  directo). Carga el reproductor OFICIAL de Twitch para webs, en silencio,
+  mira que calidades ofrece al espectador (getQualities) y se lo cuenta al
+  plugin. Luego OBS cierra la pagina.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Qualitron by DarthPoti</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}</style>
+</head>
+<body>
+<div id="reproductor"></div>
+<script>
+(function () {
+  var p = new URLSearchParams(location.search);
+  var canal = p.get('canal') || '';
+  var id = p.get('id') || '0';
+  var limite = Math.max(10, parseInt(p.get('limite') || '45', 10)) * 1000;
+  var reintentar = Math.max(0, parseInt(p.get('reintentar') || '0', 10)) * 1000;
+  var enviado = false, avisado = false, enDirecto = false, apagadoDesde = 0, inicio = Date.now();
+  var reproductor = null;
+
+  function lista() {
+    var q = [];
+    try { q = reproductor ? (reproductor.getQualities() || []) : []; } catch (e) { q = []; }
+    return q.filter(function (x) { return x && x.group !== 'auto' && x.group !== 'audio_only'; })
+      .map(function (x) {
+        var n = String(x.name || x.group || '').replace(/[;|]/g, ' ');
+        var o = String(x.variantSource || '').replace(/[;|]/g, ' ');
+        return n + '|' + o;
+      });
+  }
+
+  function enviar(estado, l) {
+    if (enviado) return;
+    enviado = true;
+    var url = '/resultado?id=' + encodeURIComponent(id) + '&estado=' + encodeURIComponent(estado) +
+      '&ms=' + Math.round(performance.now()) + '&calidades=' + encodeURIComponent((l || []).join(';'));
+    fetch(url, { cache: 'no-store' }).catch(function () {});
+    try { if (reproductor) reproductor.pause(); } catch (e) {}
+  }
+
+
+  function crear() {
+    enDirecto = false;
+    apagadoDesde = 0;
+    document.getElementById('reproductor').innerHTML = '';
+    reproductor = new Twitch.Player('reproductor', {
+      channel: canal, width: 400, height: 300, muted: true, autoplay: true, parent: ['localhost']
+    });
+    reproductor.addEventListener(Twitch.Player.ONLINE, function () { enDirecto = true; });
+    reproductor.addEventListener(Twitch.Player.OFFLINE, function () { apagadoDesde = Date.now(); });
+  }
+
+  function arrancar() {
+    if (!window.Twitch || !window.Twitch.Player) { enviar('error'); return; }
+    crear();
+    /* La lista de calidades llega entera de una vez, en cuanto el
+       reproductor esta listo (READY), mucho antes de empezar a verse: no
+       hace falta esperar a que reproduzca. */
+    setInterval(function () {
+      if (enviado) return;
+      var l = lista();
+      if (l.length >= 1) { enviar('online', l); return; }
+      if (Date.now() - inicio > limite) { enviar('timeout', l); return; }
+      /* "offline" sin ninguna calidad (con un instante de margen) */
+      if (apagadoDesde && !enDirecto && Date.now() - apagadoDesde > 300) {
+        if (Date.now() - inicio < reintentar) {
+          /* Twitch aun no publica el directo: avisar y volver a mirar en 1 s */
+          if (!avisado) {
+            avisado = true;
+            fetch('/resultado?id=' + encodeURIComponent(id) + '&estado=esperando', { cache: 'no-store' })
+              .catch(function () {});
+          }
+          apagadoDesde = 0;
+          setTimeout(crear, 1000);
+        } else {
+          enviar('offline', l);
+        }
+      }
+    }, 100);
+  }
+
+  var s = document.createElement('script');
+  s.src = 'https://player.twitch.tv/js/embed/v1.js';
+  s.onload = arrancar;
+  s.onerror = function () { enviar('error'); };
+  document.head.appendChild(s);
+})();
+</script>
+</body>
+</html>

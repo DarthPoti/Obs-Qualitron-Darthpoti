@@ -1,0 +1,579 @@
+/*
+ * Qualitron by DarthPoti - semaforo de calidades de Twitch para OBS
+ * Copyright (C) 2026 DarthPoti
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Cuando empieza el directo, Qualitron abre en segundo plano (en una fuente
+ * de navegador privada que no sale en el directo) el reproductor OFICIAL de
+ * Twitch para webs, en silencio, y le pregunta que calidades ofrece a los
+ * espectadores. Si solo esta la original pone el semaforo en rojo y, si se
+ * quiere, reinicia el directo hasta que Twitch ponga calidades.
+ *
+ * Twitch no tiene ninguna API publica para saber esto; el reproductor para
+ * webs (https://dev.twitch.tv/docs/embed/) si lo dice con getQualities().
+ */
+#include <obs-module.h>
+#include <obs-frontend-api.h>
+#include <util/config-file.h>
+#include <util/dstr.h>
+#include <util/platform.h>
+#include <util/threading.h>
+#include <string.h>
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "qualitron.h"
+#include "qualities.h"
+#include "server.h"
+#include "ui-loader.h"
+#include "version.h"
+
+#define T_(s) obs_module_text(s)
+#define SEC 1000000000ULL
+
+#define WAIT_LIVE_S 90      /* lo que la pagina sigue esperando a que Twitch te vea en directo */
+#define CHECK_LIMIT_S 20    /* lo maximo que se espera al reproductor si ya estas en directo */
+#define RECHECK_S 15         /* segunda mirada antes de dar el rojo */
+#define RESTART_COUNTDOWN_S 8 /* tiempo para cancelar el reinicio automatico */
+#define RESTART_PAUSE_S 5    /* pausa entre parar y volver a empezar */
+
+static struct {
+	pthread_mutex_t mtx;
+	struct ql_dock_settings cfg;
+	int port;
+
+	uint64_t check_at, timeout_at, stop_at, start_at;
+	int check_id;
+	bool checking;
+	uint64_t check_started;
+	int rechecks, restarts_done;
+	bool restarting; /* hemos parado el directo y toca volver a empezarlo */
+	bool we_started; /* el proximo "directo iniciado" lo hemos pedido nosotros */
+	bool streaming;
+	bool manual;     /* comprobacion pedida con el boton */
+
+	int light;
+	char title[256], detail[1024];
+	bool can_restart, pending;
+
+	pthread_t thread;
+	bool thread_ok;
+	volatile bool stop;
+	os_event_t *wake;
+
+	bool dock_added;
+} q = {.mtx = PTHREAD_MUTEX_INITIALIZER};
+
+static obs_source_t *browser = NULL; /* solo desde el hilo de la interfaz */
+
+/* ---------- ajustes ---------- */
+
+static void load_settings(void)
+{
+	char *path = obs_module_config_path("ajustes.json");
+	obs_data_t *d = path ? obs_data_create_from_json_file(path) : NULL;
+	if (!d)
+		d = obs_data_create();
+	obs_data_set_default_bool(d, "reiniciar_auto", false);
+	obs_data_set_default_int(d, "reinicios_max", 3);
+	obs_data_set_default_int(d, "espera_segundos", 2);
+	snprintf(q.cfg.channel, sizeof(q.cfg.channel), "%s", obs_data_get_string(d, "canal"));
+	q.cfg.auto_restart = obs_data_get_bool(d, "reiniciar_auto");
+	q.cfg.max_restarts = (int)obs_data_get_int(d, "reinicios_max");
+	q.cfg.wait_seconds = (int)obs_data_get_int(d, "espera_segundos");
+	if (q.cfg.max_restarts < 1 || q.cfg.max_restarts > 10)
+		q.cfg.max_restarts = 3;
+	if (q.cfg.wait_seconds < 0 || q.cfg.wait_seconds > 300)
+		q.cfg.wait_seconds = 2;
+	obs_data_release(d);
+	bfree(path);
+}
+
+static void save_settings(void)
+{
+	char *dir = obs_module_config_path("");
+	char *path = obs_module_config_path("ajustes.json");
+	if (dir && path) {
+		os_mkdirs(dir);
+		obs_data_t *d = obs_data_create();
+		obs_data_set_string(d, "canal", q.cfg.channel);
+		obs_data_set_bool(d, "reiniciar_auto", q.cfg.auto_restart != 0);
+		obs_data_set_int(d, "reinicios_max", q.cfg.max_restarts);
+		obs_data_set_int(d, "espera_segundos", q.cfg.wait_seconds);
+		obs_data_save_json_safe(d, path, "tmp", "bak");
+		obs_data_release(d);
+	}
+	bfree(dir);
+	bfree(path);
+}
+
+/* Canal a comprobar: el escrito en el panel o, si esta vacio, el de la
+ * cuenta de Twitch conectada en OBS (Ajustes > Emision). */
+static void get_channel(char *out, size_t size)
+{
+	snprintf(out, size, "%s", q.cfg.channel);
+	if (!out[0]) {
+		config_t *pc = obs_frontend_get_profile_config();
+		const char *name = pc ? config_get_string(pc, "Twitch", "Name") : NULL;
+		if (name)
+			snprintf(out, size, "%s", name);
+	}
+	/* quitar "https://twitch.tv/" y espacios si los han pegado */
+	char *s = strstr(out, "twitch.tv/");
+	if (s)
+		memmove(out, s + 10, strlen(s + 10) + 1);
+	size_t o = 0;
+	for (size_t i = 0; out[i]; i++) {
+		unsigned char c = (unsigned char)out[i];
+		if (isalnum(c) || c == '_')
+			out[o++] = (char)tolower(c);
+		else if (c == '/' || c == '?')
+			break;
+	}
+	out[o] = 0;
+}
+
+static bool output_is_twitch(void)
+{
+	obs_service_t *svc = obs_frontend_get_streaming_service();
+	if (!svc)
+		return false;
+	obs_data_t *s = obs_service_get_settings(svc);
+	const char *name = obs_data_get_string(s, "service");
+	const char *server = obs_data_get_string(s, "server");
+	bool tw = strstr(name, "Twitch") || strstr(server, "twitch") || strstr(server, "live-video.net");
+	obs_data_release(s);
+	return tw;
+}
+
+/* ---------- estado y panel ---------- */
+
+/* con el candado puesto */
+static void set_status(int light, const char *title, const char *detail, bool can_restart, bool pending)
+{
+	q.light = light;
+	snprintf(q.title, sizeof(q.title), "%s", title ? title : "");
+	snprintf(q.detail, sizeof(q.detail), "%s", detail ? detail : "");
+	q.can_restart = can_restart;
+	q.pending = pending;
+	blog(LOG_INFO, "[Qualitron] %s %s", q.title, q.detail);
+	const struct ql_ui *ui = ql_ui_get();
+	if (ui->dock_update && q.dock_added)
+		ui->dock_update(QL_UI_ABI, light, q.title, q.detail, can_restart, pending);
+}
+
+static void kick(void)
+{
+	if (q.wake)
+		os_event_signal(q.wake);
+}
+
+/* ---------- fuente de navegador (hilo de la interfaz) ---------- */
+
+static void ui_destroy_browser(void *param)
+{
+	(void)param;
+	if (browser) {
+		obs_source_dec_showing(browser);
+		obs_source_release(browser);
+		browser = NULL;
+	}
+}
+
+struct check_req {
+	int id;
+	char url[512];
+};
+
+static void ui_create_browser(void *param)
+{
+	struct check_req *r = param;
+	ui_destroy_browser(NULL);
+	pthread_mutex_lock(&q.mtx);
+	bool current = q.checking && q.check_id == r->id;
+	pthread_mutex_unlock(&q.mtx);
+	if (current) {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "url", r->url);
+		obs_data_set_bool(s, "is_local_file", false);
+		obs_data_set_int(s, "width", 400);
+		obs_data_set_int(s, "height", 300);
+		obs_data_set_bool(s, "fps_custom", true);
+		obs_data_set_int(s, "fps", 10);
+		obs_data_set_bool(s, "reroute_audio", true); /* nunca a los altavoces */
+		obs_data_set_bool(s, "shutdown", false);
+		obs_data_set_bool(s, "restart_when_active", false);
+		obs_data_set_string(s, "css", "");
+		browser = obs_source_create_private("browser_source", "Qualitron (comprobador)", s);
+		obs_data_release(s);
+		if (browser) {
+			obs_source_set_muted(browser, true);
+			obs_source_inc_showing(browser);
+		}
+	}
+	bfree(r);
+}
+
+static void ui_stop_stream(void *param)
+{
+	(void)param;
+	if (obs_frontend_streaming_active())
+		obs_frontend_streaming_stop();
+}
+
+static void ui_start_stream(void *param)
+{
+	(void)param;
+	if (!obs_frontend_streaming_active())
+		obs_frontend_streaming_start();
+}
+
+/* ---------- comprobacion ---------- */
+
+/* con el candado puesto */
+static void schedule_check(int seconds)
+{
+	q.check_at = os_gettime_ns() + (uint64_t)seconds * SEC;
+	if (!q.check_at)
+		q.check_at = 1;
+	kick();
+}
+
+static void cancel_all(void)
+{
+	q.check_at = q.timeout_at = q.stop_at = q.start_at = 0;
+	if (q.checking) {
+		q.checking = false;
+		obs_queue_task(OBS_TASK_UI, ui_destroy_browser, NULL, false);
+	}
+}
+
+/* con el candado puesto */
+static void begin_check(void)
+{
+	char channel[64];
+	get_channel(channel, sizeof(channel));
+	if (!channel[0]) {
+		set_status(QL_LIGHT_OFF, T_("Estado.SinCanal"), T_("Estado.SinCanal.Detalle"), false, false);
+		return;
+	}
+	if (!obs_source_get_display_name("browser_source")) {
+		set_status(QL_LIGHT_OFF, T_("Estado.SinNavegador"), T_("Estado.SinNavegador.Detalle"), false, false);
+		return;
+	}
+	if (!q.port) {
+		set_status(QL_LIGHT_OFF, T_("Estado.Error"), T_("Estado.SinServidor"), false, false);
+		return;
+	}
+	struct check_req *r = bzalloc(sizeof(*r));
+	r->id = ++q.check_id;
+	/* en directo: la pagina sigue mirando cada segundo hasta que Twitch
+	 * publique el directo (tarda unos segundos tras empezar) */
+	int wait_live = q.streaming ? WAIT_LIVE_S : 0;
+	int limit = wait_live + CHECK_LIMIT_S;
+	snprintf(r->url, sizeof(r->url), "http://localhost:%d/comprobador.html?canal=%s&id=%d&limite=%d&reintentar=%d",
+		 q.port, channel, r->id, limit, wait_live);
+	q.checking = true;
+	q.check_started = os_gettime_ns();
+	q.timeout_at = q.check_started + (uint64_t)(limit + 10) * SEC;
+
+	struct dstr t = {0};
+	dstr_printf(&t, T_("Estado.Comprobando.Detalle"), channel);
+	set_status(QL_LIGHT_CHECKING, T_("Estado.Comprobando"), t.array, false, false);
+	dstr_free(&t);
+	obs_queue_task(OBS_TASK_UI, ui_create_browser, r, false);
+}
+
+/* con el candado puesto: solo la original */
+static void handle_red(const char *summary)
+{
+	struct dstr d = {0};
+	if (!q.manual && q.rechecks < 1) {
+		q.rechecks++;
+		dstr_printf(&d, T_("Estado.SoloOriginal.Repito"), RECHECK_S);
+		set_status(QL_LIGHT_CHECKING, T_("Estado.SoloOriginal.Mirando"), d.array, q.streaming, false);
+		schedule_check(RECHECK_S);
+		dstr_free(&d);
+		return;
+	}
+	if (q.cfg.auto_restart && q.streaming && q.restarts_done < q.cfg.max_restarts) {
+		q.restarts_done++;
+		q.stop_at = os_gettime_ns() + RESTART_COUNTDOWN_S * SEC;
+		dstr_printf(&d, T_("Estado.Reinicio.Detalle"), RESTART_COUNTDOWN_S, q.restarts_done,
+			    q.cfg.max_restarts);
+		set_status(QL_LIGHT_RESTART, T_("Estado.Reinicio"), d.array, false, true);
+		kick();
+	} else if (q.cfg.auto_restart && q.streaming) {
+		dstr_printf(&d, T_("Estado.Agotado.Detalle"), q.restarts_done);
+		set_status(QL_LIGHT_RED, T_("Estado.SoloOriginal"), d.array, true, false);
+	} else {
+		dstr_printf(&d, "%s\n%s", summary, T_(q.streaming ? "Estado.SoloOriginal.Detalle" : "Estado.Consejo"));
+		set_status(QL_LIGHT_RED, T_("Estado.SoloOriginal"), d.array, q.streaming, false);
+	}
+	dstr_free(&d);
+}
+
+static void on_result(const char *path, const char *query, void *data)
+{
+	(void)path;
+	(void)data;
+	char id[16], estado[32], *list = bzalloc(4096), summary[1024];
+	ql_query_get(query, "id", id, sizeof(id));
+	ql_query_get(query, "estado", estado, sizeof(estado));
+	ql_query_get(query, "calidades", list, 4096);
+
+	pthread_mutex_lock(&q.mtx);
+	if (!q.checking || atoi(id) != q.check_id) {
+		pthread_mutex_unlock(&q.mtx);
+		bfree(list);
+		return;
+	}
+	if (strcmp(estado, "esperando") == 0) {
+		/* aviso intermedio: Twitch aun no muestra el directo; la pagina sigue */
+		set_status(QL_LIGHT_CHECKING, T_("Estado.Esperando"), T_("Estado.Esperando.Detalle"), false, false);
+		pthread_mutex_unlock(&q.mtx);
+		bfree(list);
+		return;
+	}
+	q.checking = false;
+	q.timeout_at = 0;
+	obs_queue_task(OBS_TASK_UI, ui_destroy_browser, NULL, false);
+
+	int n = ql_count_qualities(list, summary, sizeof(summary), T_("Original"));
+	char ms[16];
+	ql_query_get(query, "ms", ms, sizeof(ms));
+	blog(LOG_INFO, "[Qualitron] reproductor: %s, %d calidades (%s); pagina %s ms, total %.1f s", estado, n, list,
+	     ms[0] ? ms : "?", (double)(os_gettime_ns() - q.check_started) / 1e9);
+
+	if (strcmp(estado, "error") == 0) {
+		set_status(QL_LIGHT_OFF, T_("Estado.Error"), T_("Estado.Error.Detalle"), false, false);
+	} else if (n >= 2) {
+		set_status(QL_LIGHT_GREEN, T_("Estado.Verde"), summary, false, false);
+	} else if (n == 1) {
+		handle_red(summary);
+	} else {
+		char channel[64];
+		get_channel(channel, sizeof(channel));
+		struct dstr d = {0};
+		dstr_printf(&d, T_(q.streaming ? "Estado.NoTeVe.Detalle" : "Estado.Apagado.Detalle"), channel);
+		set_status(QL_LIGHT_OFF, T_(q.streaming ? "Estado.NoTeVe" : "Estado.Apagado"), d.array, false, false);
+		dstr_free(&d);
+	}
+	pthread_mutex_unlock(&q.mtx);
+	bfree(list);
+}
+
+static void *timer_thread(void *arg)
+{
+	(void)arg;
+	os_set_thread_name("qualitron");
+	while (!q.stop) {
+		os_event_timedwait(q.wake, 250);
+		if (q.stop)
+			break;
+		uint64_t now = os_gettime_ns();
+		pthread_mutex_lock(&q.mtx);
+		if (q.check_at && now >= q.check_at) {
+			q.check_at = 0;
+			begin_check();
+		}
+		if (q.checking && q.timeout_at && now >= q.timeout_at) {
+			/* el reproductor no ha contestado: se trata como "aun no te ve" */
+			pthread_mutex_unlock(&q.mtx);
+			char query[64];
+			snprintf(query, sizeof(query), "id=%d&estado=timeout", q.check_id);
+			on_result("/resultado", query, NULL);
+			pthread_mutex_lock(&q.mtx);
+		}
+		if (q.stop_at && now >= q.stop_at) {
+			q.stop_at = 0;
+			q.restarting = true;
+			set_status(QL_LIGHT_RESTART, T_("Estado.Parando"), "", false, true);
+			obs_queue_task(OBS_TASK_UI, ui_stop_stream, NULL, false);
+		}
+		if (q.start_at && now >= q.start_at) {
+			q.start_at = 0;
+			q.we_started = true;
+			set_status(QL_LIGHT_RESTART, T_("Estado.Arrancando"), "", false, false);
+			obs_queue_task(OBS_TASK_UI, ui_start_stream, NULL, false);
+		}
+		pthread_mutex_unlock(&q.mtx);
+	}
+	return NULL;
+}
+
+/* ---------- panel: botones ---------- */
+
+static void cb_check_now(void *data)
+{
+	(void)data;
+	pthread_mutex_lock(&q.mtx);
+	q.manual = true;
+	schedule_check(0);
+	pthread_mutex_unlock(&q.mtx);
+}
+
+static void cb_restart_now(void *data)
+{
+	(void)data;
+	pthread_mutex_lock(&q.mtx);
+	if (q.streaming && !q.restarting && !q.start_at) {
+		q.stop_at = os_gettime_ns();
+		kick();
+	}
+	pthread_mutex_unlock(&q.mtx);
+}
+
+static void cb_cancel(void *data)
+{
+	(void)data;
+	pthread_mutex_lock(&q.mtx);
+	if (q.stop_at) {
+		q.stop_at = 0;
+		set_status(QL_LIGHT_RED, T_("Estado.SoloOriginal"), T_("Estado.Cancelado"), q.streaming, false);
+	} else if (q.start_at || q.restarting) {
+		q.start_at = 0;
+		q.restarting = false;
+		set_status(QL_LIGHT_OFF, T_("Estado.Apagado"), T_("Estado.Cancelado.Parado"), false, false);
+	}
+	pthread_mutex_unlock(&q.mtx);
+}
+
+static void cb_settings(void *data, const struct ql_dock_settings *s)
+{
+	(void)data;
+	pthread_mutex_lock(&q.mtx);
+	q.cfg = *s;
+	q.cfg.channel[sizeof(q.cfg.channel) - 1] = 0;
+	save_settings();
+	pthread_mutex_unlock(&q.mtx);
+}
+
+/* ---------- eventos de OBS ---------- */
+
+static void on_event(enum obs_frontend_event ev, void *data)
+{
+	(void)data;
+	pthread_mutex_lock(&q.mtx);
+	switch (ev) {
+	case OBS_FRONTEND_EVENT_STREAMING_STARTED: {
+		q.streaming = true;
+		q.manual = false;
+		q.rechecks = 0;
+		if (q.we_started)
+			q.we_started = false; /* reinicio nuestro: se siguen contando */
+		else
+			q.restarts_done = 0;
+		if (output_is_twitch()) {
+			set_status(QL_LIGHT_CHECKING, T_("Estado.Iniciado"), T_("Estado.Iniciado.Detalle"), false, false);
+			schedule_check(q.cfg.wait_seconds);
+		} else {
+			set_status(QL_LIGHT_OFF, T_("Estado.NoTwitch"), T_("Estado.NoTwitch.Detalle"), false, false);
+		}
+		break;
+	}
+	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
+		q.streaming = false;
+		if (q.restarting) {
+			q.restarting = false;
+			q.start_at = os_gettime_ns() + RESTART_PAUSE_S * SEC;
+			struct dstr d = {0};
+			dstr_printf(&d, T_("Estado.Pausa.Detalle"), RESTART_PAUSE_S);
+			set_status(QL_LIGHT_RESTART, T_("Estado.Pausa"), d.array, false, true);
+			dstr_free(&d);
+			kick();
+		} else {
+			cancel_all();
+			q.we_started = false;
+			set_status(QL_LIGHT_OFF, T_("Estado.Apagado"), T_("Estado.Inicial.Detalle"), false, false);
+		}
+		break;
+	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+		/* para las pruebas automaticas (CI): comprobar nada mas abrir OBS */
+		if (getenv("QUALITRON_PRUEBA_COMPROBAR"))
+			schedule_check(1);
+		break;
+	case OBS_FRONTEND_EVENT_EXIT:
+		cancel_all();
+		q.restarting = false;
+		break;
+	default:
+		break;
+	}
+	pthread_mutex_unlock(&q.mtx);
+}
+
+/* ---------- arranque ---------- */
+
+static void add_dock(void)
+{
+	const struct ql_ui *ui = ql_ui_get();
+	if (!ui->dock_create || !ui->dock_update) {
+		blog(LOG_WARNING, "[Qualitron] panel no disponible; el estado solo sale en el registro");
+		return;
+	}
+	struct dstr footer = {0};
+	dstr_printf(&footer, "Qualitron %s by DarthPoti", QUALITRON_VERSION);
+	struct ql_dock_labels l = {
+		T_("Panel.Ajustes"),       T_("Panel.Canal"),           T_("Panel.Canal.Ayuda"),
+		T_("Panel.ReinicioAuto"),  T_("Panel.ReiniciosMax"),    T_("Panel.Espera"),
+		T_("Panel.Segundos"),      T_("Panel.Comprobar"),       T_("Panel.Reiniciar"),
+		T_("Panel.Cancelar"),      T_("Panel.Confirmar.Titulo"), T_("Panel.Confirmar.Texto"),
+		footer.array,              T_("Estado.Apagado"),        T_("Estado.Inicial.Detalle"),
+	};
+	struct ql_dock_callbacks cb = {cb_check_now, cb_restart_now, cb_cancel, cb_settings, NULL};
+	void *w = ui->dock_create(QL_UI_ABI, &l, &q.cfg, &cb);
+	dstr_free(&footer);
+	if (w && obs_frontend_add_dock_by_id("qualitron-semaforo", "Qualitron", w))
+		q.dock_added = true;
+	else
+		blog(LOG_WARNING, "[Qualitron] no se pudo añadir el panel");
+}
+
+void qualitron_show_dock(void)
+{
+	const struct ql_ui *ui = ql_ui_get();
+	if (q.dock_added && ui->dock_reveal)
+		ui->dock_reveal(QL_UI_ABI);
+}
+
+void qualitron_init(void)
+{
+	load_settings();
+
+	char *page_path = obs_module_file("comprobador.html");
+	char *html = page_path ? os_quick_read_utf8_file(page_path) : NULL;
+	if (html)
+		q.port = ql_server_start(html, on_result, NULL);
+	else
+		blog(LOG_ERROR, "[Qualitron] falta comprobador.html en la carpeta del plugin");
+	bfree(html);
+	bfree(page_path);
+	if (q.port)
+		blog(LOG_INFO, "[Qualitron] comprobador en http://localhost:%d (solo este equipo)", q.port);
+
+	add_dock();
+	q.stop = false;
+	os_event_init(&q.wake, OS_EVENT_TYPE_AUTO);
+	q.thread_ok = pthread_create(&q.thread, NULL, timer_thread, NULL) == 0;
+	obs_frontend_add_event_callback(on_event, NULL);
+}
+
+void qualitron_shutdown(void)
+{
+	obs_frontend_remove_event_callback(on_event, NULL);
+	q.stop = true;
+	kick();
+	if (q.thread_ok)
+		pthread_join(q.thread, NULL);
+	q.thread_ok = false;
+	ql_server_stop();
+	if (q.wake)
+		os_event_destroy(q.wake);
+	q.wake = NULL;
+	/* la fuente se suelta en el hilo de la interfaz, si aun existe */
+	if (browser) {
+		obs_source_release(browser);
+		browser = NULL;
+	}
+}

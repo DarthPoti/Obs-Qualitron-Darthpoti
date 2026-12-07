@@ -1,0 +1,144 @@
+# Qualitron by DarthPoti - compilacion, pruebas y publicacion de versiones
+name: Compilar y publicar
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*', 'V*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  OBS_TAG: 30.2.3
+  # Qt6 que usa OBS 30.2 (obs-deps): para la ventana de la guia
+  QT_DEPS: 2024-05-08
+
+jobs:
+  guia-windows:
+    # ventana de la guia: MSVC, como el Qt de OBS para Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Qt6 de obs-deps
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/obsproject/obs-deps/releases/download/$env:QT_DEPS/windows-deps-qt6-$env:QT_DEPS-x64.zip" -OutFile qt6.zip
+          Expand-Archive qt6.zip -DestinationPath deps\qt6
+      - name: Compilar qualitron-guia.dll
+        shell: cmd
+        run: |
+          set QT_DIR=%CD%\deps\qt6
+          call scripts\build-guia-windows.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guia-windows
+          path: build/guia-windows/qualitron-guia.dll
+
+  windows:
+    needs: [guia-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/[vV]* ]]; then V="${GITHUB_REF#refs/tags/[vV]}"; else V="0.0.0-dev"; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+      - name: Herramientas
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 nsis zip
+      - name: Pruebas de las curvas y versiones
+        run: |
+          gcc -O1 -Wall -o test_easing tests/test_easing.c src/easing.c src/updater.c -lm
+          ./test_easing
+      - name: Codigo de OBS (cabeceras)
+        run: git clone --depth 1 --branch "$OBS_TAG" https://github.com/obsproject/obs-studio.git deps/obs-studio
+      - uses: actions/download-artifact@v4
+        with:
+          name: guia-windows
+          path: deps/guia
+      - name: Compilar e instalador
+        run: OBS_LIBOBS=deps/obs-studio/libobs GUIA_DLL=deps/guia/qualitron-guia.dll scripts/build-windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            build/windows/*.zip
+            build/windows/*-instalador.exe
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/[vV]* ]]; then V="${GITHUB_REF#refs/tags/[vV]}"; else V="0.0.0-dev"; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+      - name: Herramientas
+        run: sudo apt-get update && sudo apt-get install -y libobs-dev libcurl4-openssl-dev qt6-base-dev pkg-config xvfb libgl1-mesa-dri
+      - name: Compilar
+        run: scripts/build-linux.sh
+      - name: Prueba completa con OBS (fuente, grupo, desenfoques)
+        run: |
+          gcc -O1 -Wall -o harness tests/obs_harness.c -I/usr/include/obs -lobs -lm -lpthread
+          P="build/linux/Qualitron-$VERSION-linux-x86_64/qualitron"
+          mkdir -p capturas
+          xvfb-run -a ./harness "$P/bin/64bit/qualitron.so" "$P/data" capturas
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: build/linux/*.tar.gz
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/[vV]* ]]; then V="${GITHUB_REF#refs/tags/[vV]}"; else V="0.0.0-dev"; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+      - name: Codigo de OBS (cabeceras)
+        run: git clone --depth 1 --branch "$OBS_TAG" https://github.com/obsproject/obs-studio.git deps/obs-studio
+      - name: Qt6 de obs-deps (cabeceras para la guia)
+        run: |
+          curl -fsSL -o qt6.tar.xz "https://github.com/obsproject/obs-deps/releases/download/$QT_DEPS/macos-deps-qt6-$QT_DEPS-universal.tar.xz"
+          mkdir -p deps/qt6 && tar -xf qt6.tar.xz -C deps/qt6
+      - name: Compilar
+        run: OBS_SRC=deps/obs-studio QT_DIR=deps/qt6 scripts/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: build/macos/*.zip
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/V')
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # solo los paquetes (qualitron-guia.dll ya va dentro del de Windows)
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: dist
+      - name: Huellas SHA-256
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Descripcion (cabecera + novedades de esta version)
+        run: |
+          V="${GITHUB_REF_NAME#[vV]}"
+          scripts/notas-release.sh "$V" > notas.md && cat notas.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Qualitron by DarthPoti ${{ github.ref_name }}
+          body_path: notas.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: dist/*
