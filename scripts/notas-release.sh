@@ -8,7 +8,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 V="${1:?Indica la version, p. ej. 1.0.1}"
-REPO="DarthPoti/Obs-qualitron-DarthPoti"
+REPO="DarthPoti/Obs-Qualitron-DarthPoti"
 
 # seccion "## <version> ..." hasta la siguiente "## "
 NOTAS="$(awk -v v="$V" '

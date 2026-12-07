@@ -34,6 +34,11 @@ static void load(void)
 			ui.dock_create = (ql_dock_create_fn)(void *)GetProcAddress(h, "ql_dock_create");
 			ui.dock_update = (ql_dock_update_fn)(void *)GetProcAddress(h, "ql_dock_update");
 			ui.dock_reveal = (ql_dock_reveal_fn)(void *)GetProcAddress(h, "ql_dock_reveal");
+			ui.dock_set_account = (ql_dock_set_account_fn)(void *)GetProcAddress(h, "ql_dock_set_account");
+			ui.dock_set_info = (ql_dock_set_info_fn)(void *)GetProcAddress(h, "ql_dock_set_info");
+			ui.dock_set_categories =
+				(ql_dock_set_categories_fn)(void *)GetProcAddress(h, "ql_dock_set_categories");
+			ui.dock_set_message = (ql_dock_set_message_fn)(void *)GetProcAddress(h, "ql_dock_set_message");
 			ui.guide_show = (ql_guide_qt_show_fn)(void *)GetProcAddress(h, "ql_guide_qt_show");
 		} else {
 			blog(LOG_WARNING, "[Qualitron] no se pudo cargar %s (error %lu)", path,
@@ -51,6 +56,10 @@ static void load(void)
 	ui.dock_create = ql_dock_create;
 	ui.dock_update = ql_dock_update;
 	ui.dock_reveal = ql_dock_reveal;
+	ui.dock_set_account = ql_dock_set_account;
+	ui.dock_set_info = ql_dock_set_info;
+	ui.dock_set_categories = ql_dock_set_categories;
+	ui.dock_set_message = ql_dock_set_message;
 	ui.guide_show = ql_guide_qt_show;
 }
 #endif

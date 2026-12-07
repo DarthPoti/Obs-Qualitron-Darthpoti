@@ -1,4 +1,5 @@
 # Qualitron by DarthPoti - compilacion, pruebas y publicacion de versiones
+# Copyright (C) 2026 DarthPoti - SPDX-License-Identifier: GPL-3.0-or-later
 name: Compilar y publicar
 
 on:
@@ -13,12 +14,12 @@ permissions:
 
 env:
   OBS_TAG: 30.2.3
-  # Qt6 que usa OBS 30.2 (obs-deps): para la ventana de la guia
+  # Qt6 que usa OBS 30.2 (obs-deps): para el panel y la ventana de la guia
   QT_DEPS: 2024-05-08
 
 jobs:
-  guia-windows:
-    # ventana de la guia: MSVC, como el Qt de OBS para Windows
+  ui-windows:
+    # panel y ventana de la guia: MSVC, como el Qt de OBS para Windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,18 +28,18 @@ jobs:
         run: |
           Invoke-WebRequest -Uri "https://github.com/obsproject/obs-deps/releases/download/$env:QT_DEPS/windows-deps-qt6-$env:QT_DEPS-x64.zip" -OutFile qt6.zip
           Expand-Archive qt6.zip -DestinationPath deps\qt6
-      - name: Compilar qualitron-guia.dll
+      - name: Compilar qualitron-ui.dll
         shell: cmd
         run: |
           set QT_DIR=%CD%\deps\qt6
-          call scripts\build-guia-windows.cmd
+          call scripts\build-ui-windows.cmd
       - uses: actions/upload-artifact@v4
         with:
-          name: guia-windows
-          path: build/guia-windows/qualitron-guia.dll
+          name: ui-windows
+          path: build/ui-windows/qualitron-ui.dll
 
   windows:
-    needs: [guia-windows]
+    needs: [ui-windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -48,18 +49,18 @@ jobs:
           echo "VERSION=$V" >> "$GITHUB_ENV"
       - name: Herramientas
         run: sudo apt-get update && sudo apt-get install -y mingw-w64 nsis zip
-      - name: Pruebas de las curvas y versiones
+      - name: Pruebas (lista de calidades, servidor local, versiones)
         run: |
-          gcc -O1 -Wall -o test_easing tests/test_easing.c src/easing.c src/updater.c -lm
-          ./test_easing
+          gcc -O1 -Wall -o test_qualities tests/test_qualities.c src/qualities.c src/server.c src/updater.c -lpthread
+          ./test_qualities
       - name: Codigo de OBS (cabeceras)
         run: git clone --depth 1 --branch "$OBS_TAG" https://github.com/obsproject/obs-studio.git deps/obs-studio
       - uses: actions/download-artifact@v4
         with:
-          name: guia-windows
-          path: deps/guia
+          name: ui-windows
+          path: deps/ui
       - name: Compilar e instalador
-        run: OBS_LIBOBS=deps/obs-studio/libobs GUIA_DLL=deps/guia/qualitron-guia.dll scripts/build-windows.sh
+        run: OBS_LIBOBS=deps/obs-studio/libobs UI_DLL=deps/ui/qualitron-ui.dll scripts/build-windows.sh
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -79,12 +80,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libobs-dev libcurl4-openssl-dev qt6-base-dev pkg-config xvfb libgl1-mesa-dri
       - name: Compilar
         run: scripts/build-linux.sh
-      - name: Prueba completa con OBS (fuente, grupo, desenfoques)
+      - name: Comprobar que el plugin enlaza bien
         run: |
-          gcc -O1 -Wall -o harness tests/obs_harness.c -I/usr/include/obs -lobs -lm -lpthread
-          P="build/linux/Qualitron-$VERSION-linux-x86_64/qualitron"
-          mkdir -p capturas
-          xvfb-run -a ./harness "$P/bin/64bit/qualitron.so" "$P/data" capturas
+          P="build/linux/Qualitron-$VERSION-linux-x86_64/qualitron/bin/64bit/qualitron.so"
+          if ldd -r "$P" 2>&1 | grep "undefined symbol"; then exit 1; fi
+          gcc -O1 -Wall -o test_qualities tests/test_qualities.c src/qualities.c src/server.c src/updater.c -lpthread
+          ./test_qualities
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -100,7 +101,7 @@ jobs:
           echo "VERSION=$V" >> "$GITHUB_ENV"
       - name: Codigo de OBS (cabeceras)
         run: git clone --depth 1 --branch "$OBS_TAG" https://github.com/obsproject/obs-studio.git deps/obs-studio
-      - name: Qt6 de obs-deps (cabeceras para la guia)
+      - name: Qt6 de obs-deps (cabeceras para el panel y la guia)
         run: |
           curl -fsSL -o qt6.tar.xz "https://github.com/obsproject/obs-deps/releases/download/$QT_DEPS/macos-deps-qt6-$QT_DEPS-universal.tar.xz"
           mkdir -p deps/qt6 && tar -xf qt6.tar.xz -C deps/qt6
@@ -117,7 +118,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      # solo los paquetes (qualitron-guia.dll ya va dentro del de Windows)
+      # solo los paquetes (qualitron-ui.dll ya va dentro del de Windows)
       - uses: actions/download-artifact@v4
         with:
           name: windows

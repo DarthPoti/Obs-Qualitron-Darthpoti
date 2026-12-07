@@ -25,6 +25,7 @@
 #include "qualitron.h"
 #include "qualities.h"
 #include "server.h"
+#include "twitch.h"
 #include "ui-loader.h"
 #include "version.h"
 
@@ -112,6 +113,8 @@ static void save_settings(void)
 static void get_channel(char *out, size_t size)
 {
 	snprintf(out, size, "%s", q.cfg.channel);
+	if (!out[0])
+		ql_twitch_login(out, size);
 	if (!out[0]) {
 		config_t *pc = obs_frontend_get_profile_config();
 		const char *name = pc ? config_get_string(pc, "Twitch", "Name") : NULL;
@@ -449,6 +452,42 @@ static void cb_settings(void *data, const struct ql_dock_settings *s)
 	pthread_mutex_unlock(&q.mtx);
 }
 
+static void cb_tw_connect(void *data)
+{
+	(void)data;
+	ql_twitch_connect();
+}
+
+static void cb_tw_cancel(void *data)
+{
+	(void)data;
+	ql_twitch_cancel();
+}
+
+static void cb_tw_disconnect(void *data)
+{
+	(void)data;
+	ql_twitch_disconnect();
+}
+
+static void cb_tw_reload(void *data)
+{
+	(void)data;
+	ql_twitch_reload();
+}
+
+static void cb_tw_save(void *data, const struct ql_stream_info *info)
+{
+	(void)data;
+	ql_twitch_save(info);
+}
+
+static void cb_tw_search(void *data, const char *query)
+{
+	(void)data;
+	ql_twitch_search(query);
+}
+
 /* ---------- eventos de OBS ---------- */
 
 static void on_event(enum obs_frontend_event ev, void *data)
@@ -458,6 +497,7 @@ static void on_event(enum obs_frontend_event ev, void *data)
 	switch (ev) {
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED: {
 		q.streaming = true;
+		ql_twitch_stream_changed();
 		q.manual = false;
 		q.rechecks = 0;
 		if (q.we_started)
@@ -474,6 +514,7 @@ static void on_event(enum obs_frontend_event ev, void *data)
 	}
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 		q.streaming = false;
+		ql_twitch_stream_changed();
 		if (q.restarting) {
 			q.restarting = false;
 			q.start_at = os_gettime_ns() + RESTART_PAUSE_S * SEC;
@@ -514,15 +555,20 @@ static void add_dock(void)
 	}
 	struct dstr footer = {0};
 	dstr_printf(&footer, "Qualitron %s by DarthPoti", QUALITRON_VERSION);
-	struct ql_dock_labels l = {
-		T_("Panel.Ajustes"),       T_("Panel.Canal"),           T_("Panel.Canal.Ayuda"),
-		T_("Panel.ReinicioAuto"),  T_("Panel.ReiniciosMax"),    T_("Panel.Espera"),
-		T_("Panel.Segundos"),      T_("Panel.Comprobar"),       T_("Panel.Reiniciar"),
-		T_("Panel.Cancelar"),      T_("Panel.Confirmar.Titulo"), T_("Panel.Confirmar.Texto"),
-		footer.array,              T_("Estado.Apagado"),        T_("Estado.Inicial.Detalle"),
+	struct ql_dock_callbacks cb = {
+		.text = obs_module_text,
+		.check_now = cb_check_now,
+		.restart_now = cb_restart_now,
+		.cancel_restart = cb_cancel,
+		.settings_changed = cb_settings,
+		.twitch_connect = cb_tw_connect,
+		.twitch_cancel = cb_tw_cancel,
+		.twitch_disconnect = cb_tw_disconnect,
+		.info_reload = cb_tw_reload,
+		.info_save = cb_tw_save,
+		.category_search = cb_tw_search,
 	};
-	struct ql_dock_callbacks cb = {cb_check_now, cb_restart_now, cb_cancel, cb_settings, NULL};
-	void *w = ui->dock_create(QL_UI_ABI, &l, &q.cfg, &cb);
+	void *w = ui->dock_create(QL_UI_ABI, footer.array, &q.cfg, &cb);
 	dstr_free(&footer);
 	if (w && obs_frontend_add_dock_by_id("qualitron-semaforo", "Qualitron", w))
 		q.dock_added = true;
@@ -553,6 +599,7 @@ void qualitron_init(void)
 		blog(LOG_INFO, "[Qualitron] comprobador en http://localhost:%d (solo este equipo)", q.port);
 
 	add_dock();
+	ql_twitch_init();
 	q.stop = false;
 	os_event_init(&q.wake, OS_EVENT_TYPE_AUTO);
 	q.thread_ok = pthread_create(&q.thread, NULL, timer_thread, NULL) == 0;
@@ -568,6 +615,7 @@ void qualitron_shutdown(void)
 		pthread_join(q.thread, NULL);
 	q.thread_ok = false;
 	ql_server_stop();
+	ql_twitch_shutdown();
 	if (q.wake)
 		os_event_destroy(q.wake);
 	q.wake = NULL;

@@ -2,7 +2,7 @@
 ; Copyright (C) 2026 DarthPoti
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ;
-; makensis -DVERSION=1.1.0 -DPKG=<carpeta del paquete> -DOUTFILE=<exe> qualitron.nsi
+; makensis -DVERSION=1.0.0 -DPKG=<carpeta del paquete> -DOUTFILE=<exe> qualitron.nsi
 
 Unicode true
 !include "MUI2.nsh"
@@ -12,7 +12,7 @@ ${StrLoc}
 ${UnStrLoc}
 
 !ifndef VERSION
-  !define VERSION "1.1.0"
+  !define VERSION "1.0.0"
 !endif
 
 Name "Qualitron by DarthPoti ${VERSION}"
@@ -44,7 +44,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_HEADERIMAGE_BITMAP "${__FILEDIR__}\instalador-cabecera.bmp"
 !define MUI_HEADERIMAGE_UNBITMAP "${__FILEDIR__}\instalador-cabecera.bmp"
 !define MUI_WELCOMEPAGE_TITLE "Qualitron by DarthPoti ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Este asistente instalará Qualitron, el plugin de OBS que mueve, escala y desenfoca fuentes con animación.$\r$\n$\r$\nSi OBS está abierto, te pedirá que lo cierres antes de copiar los archivos."
+!define MUI_WELCOMEPAGE_TEXT "Este asistente instalará Qualitron, el plugin de OBS que te avisa con un semáforo si tu directo de Twitch tiene calidades y te deja cambiar el título y la categoría desde un panel.$\r$\n$\r$\nSi OBS está abierto, te pedirá que lo cierres antes de copiar los archivos."
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Elige la carpeta donde está instalado OBS Studio (la que contiene bin, data y obs-plugins)."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir OBS Studio"

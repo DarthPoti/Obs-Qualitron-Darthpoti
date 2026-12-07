@@ -9,6 +9,10 @@ struct ql_ui {
 	ql_dock_create_fn dock_create;
 	ql_dock_update_fn dock_update;
 	ql_dock_reveal_fn dock_reveal;
+	ql_dock_set_account_fn dock_set_account;
+	ql_dock_set_info_fn dock_set_info;
+	ql_dock_set_categories_fn dock_set_categories;
+	ql_dock_set_message_fn dock_set_message;
 	ql_guide_qt_show_fn guide_show;
 };
 

@@ -24,7 +24,7 @@
 #include "version.h"
 #include "qualitron.h"
 
-#define GUIDE_STEPS 6
+#define GUIDE_STEPS 7
 
 static volatile bool guide_open = false;
 
