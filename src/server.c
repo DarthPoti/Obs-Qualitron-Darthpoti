@@ -146,11 +146,19 @@ static void handle(sock_t c)
 	if (strcmp(target, "/comprobador.html") == 0 && srv_html) {
 		reply(c, "200 OK", "text/html; charset=utf-8", srv_html);
 		if (srv_cb)
-			srv_cb(target, q, srv_data);
+			free(srv_cb(target, q, srv_data));
+	} else if (strcmp(target, "/orden") == 0) {
+		/* la pagina pregunta si hay que comprobar algo */
+		char *body = srv_cb ? srv_cb(target, q, srv_data) : NULL;
+		if (body)
+			reply(c, "200 OK", "text/plain; charset=utf-8", body);
+		else
+			reply(c, "204 No Content", "text/plain", "");
+		free(body);
 	} else if (strcmp(target, "/resultado") == 0 || strcmp(target, "/aviso") == 0) {
 		reply(c, "204 No Content", "text/plain", "");
 		if (srv_cb)
-			srv_cb(target, q, srv_data);
+			free(srv_cb(target, q, srv_data));
 	} else {
 		reply(c, "404 Not Found", "text/plain", "");
 	}

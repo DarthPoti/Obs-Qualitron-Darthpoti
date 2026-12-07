@@ -5,9 +5,12 @@
   SPDX-License-Identifier: GPL-3.0-or-later
 
   OBS abre esta pagina en una fuente de navegador privada (no sale en el
-  directo). Carga el reproductor OFICIAL de Twitch para webs, en silencio,
-  mira que calidades ofrece al espectador (getQualities) y se lo cuenta al
-  plugin. Luego OBS cierra la pagina.
+  directo) y la deja abierta. Carga el reproductor OFICIAL de Twitch para
+  webs, en silencio y sin reproducir, y lo deja preparado: arrancarlo es lo
+  lento (en algunos Mac, 10-25 s). Cuando el plugin pide una comprobacion
+  (/orden), el reproductor ya listo vuelve a mirar el canal (setChannel,
+  medio segundo), lee las calidades que ofrece al espectador (getQualities)
+  y se las cuenta al plugin (/resultado).
 -->
 <html lang="es">
 <head>
@@ -20,12 +23,10 @@
 <script>
 (function () {
   var p = new URLSearchParams(location.search);
-  var canal = p.get('canal') || '';
-  var id = p.get('id') || '0';
-  var limite = Math.max(10, parseInt(p.get('limite') || '45', 10)) * 1000;
-  var reintentar = Math.max(0, parseInt(p.get('reintentar') || '0', 10)) * 1000;
-  var enviado = false, avisado = false, enDirecto = false, apagadoDesde = 0, inicio = Date.now();
-  var reproductor = null, listo = false, creadoEn = 0, avisoLento = false;
+  var canal = (p.get('canal') || '').toLowerCase();
+  var LENTO_MS = 8000, SIN_REPRODUCTOR_MS = 45000, SIN_EVENTO_MS = 8000;
+  var reproductor = null, listo = false, fallo = '', creado = Date.now(), avisoLento = false;
+  var orden = null, ultimo = 0, mayusculas = false;
 
   /* manda algo al plugin y lo reintenta si la conexion falla */
   function mandar(url, intentos) {
@@ -35,7 +36,7 @@
   }
   /* pasos intermedios, solo para el registro de OBS */
   function aviso(paso, detalle) {
-    mandar('/aviso?id=' + encodeURIComponent(id) + '&paso=' + encodeURIComponent(paso) +
+    mandar('/aviso?id=' + (orden ? orden.id : 0) + '&paso=' + encodeURIComponent(paso) +
       '&detalle=' + encodeURIComponent(String(detalle || '').slice(0, 300)) + '&ms=' + Math.round(performance.now()), 3);
   }
   window.addEventListener('error', function (e) {
@@ -55,83 +56,109 @@
   }
 
   function enviar(estado, l, motivo) {
-    if (enviado) return;
-    enviado = true;
-    var url = '/resultado?id=' + encodeURIComponent(id) + '&estado=' + encodeURIComponent(estado) +
-      '&ms=' + Math.round(performance.now()) + '&calidades=' + encodeURIComponent((l || []).join(';')) +
-      '&motivo=' + encodeURIComponent(motivo || '');
-    mandar(url, 10);
-    try { if (reproductor) reproductor.pause(); } catch (e) {}
+    if (!orden || orden.enviado) return;
+    orden.enviado = true;
+    mandar('/resultado?id=' + orden.id + '&estado=' + encodeURIComponent(estado) +
+      '&ms=' + (Date.now() - orden.inicio) + '&calidades=' + encodeURIComponent((l || []).join(';')) +
+      '&motivo=' + encodeURIComponent(motivo || ''), 10);
   }
 
+  /* vuelve a mirar el canal con el reproductor ya preparado. Con el mismo
+     nombre no hace nada, asi que se alternan mayusculas y minusculas. */
+  function refrescar() {
+    if (!orden || orden.enviado) return;
+    mayusculas = !mayusculas;
+    orden.esperando = true;
+    orden.refrescado = Date.now();
+    reproductor.setChannel(mayusculas ? canal.toUpperCase() : canal);
+  }
+
+  function alEstado(enDirecto) {
+    if (!orden || orden.enviado || !orden.esperando) return;
+    orden.esperando = false;
+    if (enDirecto) {
+      /* la lista llega con el aviso de "en directo"; un instante de margen */
+      setTimeout(function () {
+        var l = lista();
+        if (l.length >= 1) enviar('online', l);
+        else setTimeout(refrescar, 1000);
+      }, 300);
+    } else if (Date.now() - orden.inicio < orden.reintentar) {
+      /* Twitch aun no publica el directo: avisar y volver a mirar en 1 s */
+      if (!orden.avisado) {
+        orden.avisado = true;
+        mandar('/resultado?id=' + orden.id + '&estado=esperando', 3);
+      }
+      setTimeout(refrescar, 1000);
+    } else {
+      enviar('offline', []);
+    }
+  }
+
+  function empezar(o) {
+    orden = o;
+    aviso('orden', listo ? 'reproductor ya preparado' : 'el reproductor aun se esta preparando');
+    if (fallo) { enviar('error', [], fallo); return; }
+    if (listo) refrescar();
+    /* si no, se mira en cuanto este listo (READY) */
+  }
+
+  /* el plugin dice si hay que comprobar algo */
+  function preguntar() {
+    fetch('/orden?ultimo=' + ultimo, { cache: 'no-store' })
+      .then(function (r) { return r.status === 200 ? r.text() : ''; })
+      .then(function (t) {
+        if (t) {
+          var q = new URLSearchParams(t), id = parseInt(q.get('id') || '0', 10);
+          if (id > ultimo) {
+            ultimo = id;
+            empezar({ id: id, inicio: Date.now(), enviado: false, esperando: false, refrescado: 0, avisado: false,
+              limite: Math.max(10, parseInt(q.get('limite') || '60', 10)) * 1000,
+              reintentar: Math.max(0, parseInt(q.get('reintentar') || '0', 10)) * 1000 });
+          }
+        }
+      })
+      .catch(function () {})
+      .then(function () { setTimeout(preguntar, 250); });
+  }
 
   function crear() {
-    enDirecto = false;
-    apagadoDesde = 0;
-    listo = false;
-    creadoEn = Date.now();
-    document.getElementById('reproductor').innerHTML = '';
     reproductor = new Twitch.Player('reproductor', {
-      channel: canal, width: 400, height: 300, muted: true, autoplay: true, parent: ['localhost']
+      channel: canal, width: 400, height: 300, muted: true, autoplay: false, parent: ['localhost']
     });
     reproductor.addEventListener(Twitch.Player.READY, function () {
-      if (!listo) aviso('listo', 'reproductor preparado');
+      if (listo) return;
       listo = true;
+      aviso('listo', 'reproductor preparado en ' + ((Date.now() - creado) / 1000).toFixed(1) + ' s');
+      /* la primera vez, el propio arranque ya trae "en directo" o "apagado" */
+      if (orden && !orden.enviado) { orden.esperando = true; orden.refrescado = Date.now(); }
     });
-    ['PLAY', 'PLAYING', 'PAUSE', 'ENDED', 'PLAYBACK_BLOCKED', 'CAPTIONS'].forEach(function (ev) {
-      if (Twitch.Player[ev]) reproductor.addEventListener(Twitch.Player[ev], function () { aviso('evento', ev); });
-    });
-    reproductor.addEventListener(Twitch.Player.ONLINE, function () { aviso('evento', 'ONLINE'); listo = true; enDirecto = true; });
-    reproductor.addEventListener(Twitch.Player.OFFLINE, function () { aviso('evento', 'OFFLINE'); listo = true; apagadoDesde = Date.now(); });
+    reproductor.addEventListener(Twitch.Player.ONLINE, function () { alEstado(true); });
+    reproductor.addEventListener(Twitch.Player.OFFLINE, function () { alEstado(false); });
   }
 
-  function arrancar() {
-    if (!window.Twitch || !window.Twitch.Player) { enviar('error', [], 'script'); return; }
-    aviso('script', 'reproductor de Twitch descargado');
-    crear();
-    /* La lista de calidades llega entera de una vez, en cuanto el
-       reproductor esta listo (READY), mucho antes de empezar a verse: no
-       hace falta esperar a que reproduzca. */
-    setInterval(function () {
-      if (enviado) return;
-      var l = lista();
-      if (l.length >= 1) { enviar('online', l); return; }
-      if (Date.now() - inicio > limite) { enviar('timeout', l); return; }
-      /* el reproductor de Twitch no arranca (bloqueado o sin conexion):
-         se prueba otra vez y, si sigue igual, se avisa en vez de esperar */
-      /* en algunos equipos (visto en Mac) el reproductor tarda 10-25 s en
-         arrancar la primera vez: se le espera sin volver a crearlo, porque
-         recrearlo le obliga a empezar de cero */
-      if (!listo && Date.now() - creadoEn > 45000) {
-        enviar('error', l, 'reproductor');
-        return;
-      }
-      if (!listo && !avisoLento && Date.now() - creadoEn > 8000) {
-        avisoLento = true;
-        aviso('lento', 'el reproductor tarda en arrancar; sigo esperando');
-      }
-      /* "offline" sin ninguna calidad (con un instante de margen) */
-      if (apagadoDesde && !enDirecto && Date.now() - apagadoDesde > 300) {
-        if (Date.now() - inicio < reintentar) {
-          /* Twitch aun no publica el directo: avisar y volver a mirar en 1 s */
-          if (!avisado) {
-            avisado = true;
-            fetch('/resultado?id=' + encodeURIComponent(id) + '&estado=esperando', { cache: 'no-store' })
-              .catch(function () {});
-          }
-          apagadoDesde = 0;
-          setTimeout(crear, 1000);
-        } else {
-          enviar('offline', l);
-        }
-      }
-    }, 100);
-  }
+  setInterval(function () {
+    var ahora = Date.now();
+    if (!listo && !fallo && !avisoLento && ahora - creado > LENTO_MS) {
+      avisoLento = true;
+      aviso('lento', 'el reproductor tarda en arrancar; sigo esperando');
+    }
+    if (!orden || orden.enviado) return;
+    if (ahora - orden.inicio > orden.limite) { enviar('timeout', lista()); return; }
+    if (!listo && ahora - creado > SIN_REPRODUCTOR_MS) { enviar('error', [], 'reproductor'); return; }
+    /* aviso de Twitch perdido: volver a mirar */
+    if (listo && orden.esperando && ahora - orden.refrescado > SIN_EVENTO_MS) refrescar();
+  }, 200);
 
+  preguntar();
   var s = document.createElement('script');
   s.src = 'https://player.twitch.tv/js/embed/v1.js';
-  s.onload = arrancar;
-  s.onerror = function () { enviar('error', [], 'script'); };
+  s.onload = function () {
+    if (!window.Twitch || !window.Twitch.Player) { fallo = 'script'; enviar('error', [], fallo); return; }
+    aviso('script', 'reproductor de Twitch descargado');
+    crear();
+  };
+  s.onerror = function () { fallo = 'script'; enviar('error', [], fallo); };
   document.head.appendChild(s);
 })();
 </script>

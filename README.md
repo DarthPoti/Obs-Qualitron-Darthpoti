@@ -27,7 +27,7 @@ Autor: **DarthPoti** · Versión: **1.0.2** · Licencia: GPL-3.0-or-later · **W
 
 ## Cómo comprueba las calidades
 
-Twitch no ofrece ninguna forma oficial de consultar las calidades de un directo. Qualitron abre, en una fuente de navegador privada de OBS que **no sale en tu directo ni suena**, el [reproductor oficial de Twitch para webs](https://dev.twitch.tv/docs/embed/video-and-clips/), silenciado, y le pregunta qué calidades ofrece (`getQualities`), igual que lo vería un espectador. En cuanto lo sabe, lo cierra. Mientras está abierto puede contar como un espectador durante unos segundos.
+Twitch no ofrece ninguna forma oficial de consultar las calidades de un directo. Qualitron abre, en una fuente de navegador privada de OBS que **no sale en tu directo ni suena**, el [reproductor oficial de Twitch para webs](https://dev.twitch.tv/docs/embed/video-and-clips/), silenciado y sin reproducir, y le pregunta qué calidades ofrece (`getQualities`), igual que lo vería un espectador. El reproductor se deja preparado desde que abres OBS (arrancarlo es lo que más tarda, sobre todo en algunos Mac), así que al empezar el directo la comprobación tarda menos de un segundo en cuanto Twitch publica tu directo. Como no reproduce el vídeo, apenas gasta conexión.
 
 La página del reproductor la sirve el propio plugin solo para tu equipo (`http://localhost`, nunca hacia la red).
 

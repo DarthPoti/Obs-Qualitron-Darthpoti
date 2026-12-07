@@ -18,7 +18,7 @@ const { spawn } = require('child_process');
     pg.on('console', m => { if (process.env.LOG) console.log('  consola:', m.text().slice(0,200)); });
     pg.on('requestfailed', r => { if (process.env.LOG) console.log('  fallo:', r.url().slice(0,100), r.failure() && r.failure().errorText); });
     const t0 = Date.now();
-    await pg.goto(`http://localhost:${port}/comprobador.html?canal=${c}&id=1&limite=40&reintentar=${process.env.REINTENTAR || 0}`);
+    await pg.goto(`http://localhost:${port}/comprobador.html?canal=${c}`);
     await fin;
     if (process.env.LOG) console.log(out.split('\n').filter(x => x.startsWith('PASO')).join('\n'));
     const r = (out.match(/AVISO.*\n/) ? '(avisó esperando) ' : '') + (out.match(/RESULTADO.*/) || ['SIN RESULTADO'])[0];

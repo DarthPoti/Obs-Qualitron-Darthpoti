@@ -2,6 +2,7 @@
 
 ## 1.0.2 - 2026-12-07
 
+- Comprobación casi inmediata: el reproductor de Twitch se deja preparado en oculto (sin reproducir) desde que abres OBS, y al empezar el directo solo tiene que volver a mirar tu canal (menos de 1 segundo en pruebas).
 - Arreglado en Mac: en algunos equipos el reproductor de Twitch tarda 10-25 segundos en arrancar dentro de OBS y Qualitron lo daba por fallido. Ahora le espera hasta 45 segundos sin volver a empezar, y el panel avisa de que está tardando.
 
 ## 1.0.1 - 2026-12-07
