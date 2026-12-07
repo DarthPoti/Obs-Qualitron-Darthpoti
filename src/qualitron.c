@@ -34,7 +34,7 @@
 
 #define WAIT_LIVE_S 90      /* lo que la pagina sigue esperando a que Twitch te vea en directo */
 #define PAGE_WAIT_S 10      /* lo que puede tardar en abrirse la pagina del comprobador */
-#define CHECK_LIMIT_S 20    /* lo maximo que se espera al reproductor si ya estas en directo */
+#define CHECK_LIMIT_S 60    /* lo maximo que se espera al reproductor (en algunos Mac tarda 25 s en arrancar) */
 #define RECHECK_S 15         /* segunda mirada antes de dar el rojo */
 #define RESTART_COUNTDOWN_S 8 /* tiempo para cancelar el reinicio automatico */
 #define RESTART_PAUSE_S 5    /* pausa entre parar y volver a empezar */
@@ -400,8 +400,14 @@ static void on_result(const char *path, const char *query, void *data)
 		ql_query_get(query, "detalle", detalle, sizeof(detalle));
 		ql_query_get(query, "ms", ms, sizeof(ms));
 		blog(LOG_INFO, "[Qualitron] comprobador (id %s, %s ms): %s %s", id, ms, paso, detalle);
-		if (q.checking && atoi(id) == q.check_id)
+		if (q.checking && atoi(id) == q.check_id) {
 			q.page_ok = true;
+			if (strcmp(paso, "lento") == 0 && q.light == QL_LIGHT_CHECKING) {
+				char title[256];
+				snprintf(title, sizeof(title), "%s", q.title);
+				set_status(QL_LIGHT_CHECKING, title, T_("Estado.Lento.Detalle"), false, false);
+			}
+		}
 		pthread_mutex_unlock(&q.mtx);
 		bfree(list);
 		return;

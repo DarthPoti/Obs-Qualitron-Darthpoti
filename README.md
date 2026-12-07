@@ -11,7 +11,7 @@
 
 ¿Te ha pasado que inicias directo y solo se puede ver en «Original»? Twitch no siempre da **calidades** (1080p, 720p, 480p...) a los canales que no son Partner, y los espectadores con conexión justa se van. Normalmente toca ir al canal a mirarlo y, si no hay, parar y volver a empezar el directo hasta que salgan. Qualitron lo hace por ti.
 
-Autor: **DarthPoti** · Versión: **1.0.1** · Licencia: GPL-3.0-or-later · **Windows 10/11, macOS 11+ (Apple Silicon e Intel) y Linux x86_64** · OBS Studio 30 o superior
+Autor: **DarthPoti** · Versión: **1.0.2** · Licencia: GPL-3.0-or-later · **Windows 10/11, macOS 11+ (Apple Silicon e Intel) y Linux x86_64** · OBS Studio 30 o superior
 
 ## Características
 

@@ -25,7 +25,7 @@
   var limite = Math.max(10, parseInt(p.get('limite') || '45', 10)) * 1000;
   var reintentar = Math.max(0, parseInt(p.get('reintentar') || '0', 10)) * 1000;
   var enviado = false, avisado = false, enDirecto = false, apagadoDesde = 0, inicio = Date.now();
-  var reproductor = null, listo = false, creadoEn = 0, recreados = 0;
+  var reproductor = null, listo = false, creadoEn = 0, avisoLento = false;
 
   /* manda algo al plugin y lo reintenta si la conexion falla */
   function mandar(url, intentos) {
@@ -99,15 +99,16 @@
       if (Date.now() - inicio > limite) { enviar('timeout', l); return; }
       /* el reproductor de Twitch no arranca (bloqueado o sin conexion):
          se prueba otra vez y, si sigue igual, se avisa en vez de esperar */
-      if (!listo && Date.now() - creadoEn > 12000) {
-        if (recreados < 1) {
-          recreados++;
-          aviso('reintento', 'el reproductor no responde en 12 s');
-          crear();
-        } else {
-          enviar('error', l, 'reproductor');
-        }
+      /* en algunos equipos (visto en Mac) el reproductor tarda 10-25 s en
+         arrancar la primera vez: se le espera sin volver a crearlo, porque
+         recrearlo le obliga a empezar de cero */
+      if (!listo && Date.now() - creadoEn > 45000) {
+        enviar('error', l, 'reproductor');
         return;
+      }
+      if (!listo && !avisoLento && Date.now() - creadoEn > 8000) {
+        avisoLento = true;
+        aviso('lento', 'el reproductor tarda en arrancar; sigo esperando');
       }
       /* "offline" sin ninguna calidad (con un instante de margen) */
       if (apagadoDesde && !enDirecto && Date.now() - apagadoDesde > 300) {
