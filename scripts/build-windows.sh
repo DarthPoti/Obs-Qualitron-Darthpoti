@@ -3,14 +3,14 @@
 # Copyright (C) 2026 DarthPoti
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Uso: OBS_LIBOBS=/ruta/obs-studio/libobs [VERSION=1.0.0] scripts/build-windows.sh
+# Uso: OBS_LIBOBS=/ruta/obs-studio/libobs [VERSION=1.0.1] scripts/build-windows.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${OBS_LIBOBS:?Indica OBS_LIBOBS (carpeta libobs del codigo de OBS)}"
 : "${OBS_FRONTEND:=$OBS_LIBOBS/../UI/obs-frontend-api}"
 CC=${CC:-x86_64-w64-mingw32-gcc}
 DLLTOOL=${DLLTOOL:-x86_64-w64-mingw32-dlltool}
-VERSION=${VERSION:-1.0.0}
+VERSION=${VERSION:-1.0.1}
 OUT="$ROOT/build/windows"
 OBJ="$OUT/obj"
 rm -rf "$OUT"; mkdir -p "$OBJ" "$OUT/shim"

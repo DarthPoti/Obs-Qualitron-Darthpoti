@@ -25,7 +25,23 @@
   var limite = Math.max(10, parseInt(p.get('limite') || '45', 10)) * 1000;
   var reintentar = Math.max(0, parseInt(p.get('reintentar') || '0', 10)) * 1000;
   var enviado = false, avisado = false, enDirecto = false, apagadoDesde = 0, inicio = Date.now();
-  var reproductor = null;
+  var reproductor = null, listo = false, creadoEn = 0, recreados = 0;
+
+  /* manda algo al plugin y lo reintenta si la conexion falla */
+  function mandar(url, intentos) {
+    fetch(url, { cache: 'no-store' }).catch(function () {
+      if (intentos > 0) setTimeout(function () { mandar(url, intentos - 1); }, 400);
+    });
+  }
+  /* pasos intermedios, solo para el registro de OBS */
+  function aviso(paso, detalle) {
+    mandar('/aviso?id=' + encodeURIComponent(id) + '&paso=' + encodeURIComponent(paso) +
+      '&detalle=' + encodeURIComponent(String(detalle || '').slice(0, 300)) + '&ms=' + Math.round(performance.now()), 3);
+  }
+  window.addEventListener('error', function (e) {
+    aviso('fallo', (e.message || 'error') + ' ' + (e.filename || '') + ':' + (e.lineno || ''));
+  });
+  aviso('abierta', navigator.userAgent);
 
   function lista() {
     var q = [];
@@ -38,12 +54,13 @@
       });
   }
 
-  function enviar(estado, l) {
+  function enviar(estado, l, motivo) {
     if (enviado) return;
     enviado = true;
     var url = '/resultado?id=' + encodeURIComponent(id) + '&estado=' + encodeURIComponent(estado) +
-      '&ms=' + Math.round(performance.now()) + '&calidades=' + encodeURIComponent((l || []).join(';'));
-    fetch(url, { cache: 'no-store' }).catch(function () {});
+      '&ms=' + Math.round(performance.now()) + '&calidades=' + encodeURIComponent((l || []).join(';')) +
+      '&motivo=' + encodeURIComponent(motivo || '');
+    mandar(url, 10);
     try { if (reproductor) reproductor.pause(); } catch (e) {}
   }
 
@@ -51,16 +68,26 @@
   function crear() {
     enDirecto = false;
     apagadoDesde = 0;
+    listo = false;
+    creadoEn = Date.now();
     document.getElementById('reproductor').innerHTML = '';
     reproductor = new Twitch.Player('reproductor', {
       channel: canal, width: 400, height: 300, muted: true, autoplay: true, parent: ['localhost']
     });
-    reproductor.addEventListener(Twitch.Player.ONLINE, function () { enDirecto = true; });
-    reproductor.addEventListener(Twitch.Player.OFFLINE, function () { apagadoDesde = Date.now(); });
+    reproductor.addEventListener(Twitch.Player.READY, function () {
+      if (!listo) aviso('listo', 'reproductor preparado');
+      listo = true;
+    });
+    ['PLAY', 'PLAYING', 'PAUSE', 'ENDED', 'PLAYBACK_BLOCKED', 'CAPTIONS'].forEach(function (ev) {
+      if (Twitch.Player[ev]) reproductor.addEventListener(Twitch.Player[ev], function () { aviso('evento', ev); });
+    });
+    reproductor.addEventListener(Twitch.Player.ONLINE, function () { aviso('evento', 'ONLINE'); listo = true; enDirecto = true; });
+    reproductor.addEventListener(Twitch.Player.OFFLINE, function () { aviso('evento', 'OFFLINE'); listo = true; apagadoDesde = Date.now(); });
   }
 
   function arrancar() {
-    if (!window.Twitch || !window.Twitch.Player) { enviar('error'); return; }
+    if (!window.Twitch || !window.Twitch.Player) { enviar('error', [], 'script'); return; }
+    aviso('script', 'reproductor de Twitch descargado');
     crear();
     /* La lista de calidades llega entera de una vez, en cuanto el
        reproductor esta listo (READY), mucho antes de empezar a verse: no
@@ -70,6 +97,18 @@
       var l = lista();
       if (l.length >= 1) { enviar('online', l); return; }
       if (Date.now() - inicio > limite) { enviar('timeout', l); return; }
+      /* el reproductor de Twitch no arranca (bloqueado o sin conexion):
+         se prueba otra vez y, si sigue igual, se avisa en vez de esperar */
+      if (!listo && Date.now() - creadoEn > 12000) {
+        if (recreados < 1) {
+          recreados++;
+          aviso('reintento', 'el reproductor no responde en 12 s');
+          crear();
+        } else {
+          enviar('error', l, 'reproductor');
+        }
+        return;
+      }
       /* "offline" sin ninguna calidad (con un instante de margen) */
       if (apagadoDesde && !enDirecto && Date.now() - apagadoDesde > 300) {
         if (Date.now() - inicio < reintentar) {
@@ -91,7 +130,7 @@
   var s = document.createElement('script');
   s.src = 'https://player.twitch.tv/js/embed/v1.js';
   s.onload = arrancar;
-  s.onerror = function () { enviar('error'); };
+  s.onerror = function () { enviar('error', [], 'script'); };
   document.head.appendChild(s);
 })();
 </script>
