@@ -33,6 +33,7 @@
 #define SEC 1000000000ULL
 
 #define WAIT_LIVE_S 90      /* lo que la pagina sigue esperando a que Twitch te vea en directo */
+#define PAGE_WAIT_S 10      /* lo que puede tardar en abrirse la pagina del comprobador */
 #define CHECK_LIMIT_S 20    /* lo maximo que se espera al reproductor si ya estas en directo */
 #define RECHECK_S 15         /* segunda mirada antes de dar el rojo */
 #define RESTART_COUNTDOWN_S 8 /* tiempo para cancelar el reinicio automatico */
@@ -47,6 +48,10 @@ static struct {
 	int check_id;
 	bool checking;
 	uint64_t check_started;
+	bool page_ok;        /* la pagina del comprobador ha llegado a ejecutarse */
+	uint64_t page_check_at; /* si para entonces no ha dado senales, algo la bloquea */
+	int page_retries;
+	char check_url[512];
 	int rechecks, restarts_done;
 	bool restarting; /* hemos parado el directo y toca volver a empezarlo */
 	bool we_started; /* el proximo "directo iniciado" lo hemos pedido nosotros */
@@ -66,6 +71,55 @@ static struct {
 } q = {.mtx = PTHREAD_MUTEX_INITIALIZER};
 
 static obs_source_t *browser = NULL; /* solo desde el hilo de la interfaz */
+
+/* El comprobador no sale en ninguna escena, pero se dibuja por dentro en una
+ * textura aparte (nunca en el directo): en macOS el navegador de OBS no
+ * termina de cargar el reproductor de Twitch si nadie lo dibuja. */
+#define BROWSER_W 400
+#define BROWSER_H 300
+static pthread_mutex_t draw_mtx = PTHREAD_MUTEX_INITIALIZER;
+static obs_weak_source_t *draw_src = NULL;
+static gs_texrender_t *draw_tex = NULL;
+static uint64_t draw_last = 0;
+
+static void draw_browser(void *param, uint32_t cx, uint32_t cy)
+{
+	(void)param;
+	(void)cx;
+	(void)cy;
+	pthread_mutex_lock(&draw_mtx);
+	obs_source_t *src = draw_src ? obs_weak_source_get_source(draw_src) : NULL;
+	pthread_mutex_unlock(&draw_mtx);
+	if (!src)
+		return;
+	uint64_t now = os_gettime_ns();
+	if (now - draw_last >= 100000000ULL) { /* 10 veces por segundo basta */
+		draw_last = now;
+		if (!draw_tex)
+			draw_tex = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		gs_texrender_reset(draw_tex);
+		if (gs_texrender_begin(draw_tex, BROWSER_W, BROWSER_H)) {
+			struct vec4 clear;
+			vec4_zero(&clear);
+			gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+			gs_ortho(0.0f, (float)BROWSER_W, 0.0f, (float)BROWSER_H, -100.0f, 100.0f);
+			gs_blend_state_push();
+			gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+			obs_source_video_render(src);
+			gs_blend_state_pop();
+			gs_texrender_end(draw_tex);
+		}
+	}
+	obs_source_release(src);
+}
+
+static void set_draw_source(obs_source_t *src)
+{
+	pthread_mutex_lock(&draw_mtx);
+	obs_weak_source_release(draw_src);
+	draw_src = src ? obs_source_get_weak_source(src) : NULL;
+	pthread_mutex_unlock(&draw_mtx);
+}
 
 /* ---------- ajustes ---------- */
 
@@ -177,6 +231,8 @@ static void ui_destroy_browser(void *param)
 {
 	(void)param;
 	if (browser) {
+		set_draw_source(NULL);
+		obs_source_dec_active(browser);
 		obs_source_dec_showing(browser);
 		obs_source_release(browser);
 		browser = NULL;
@@ -199,8 +255,8 @@ static void ui_create_browser(void *param)
 		obs_data_t *s = obs_data_create();
 		obs_data_set_string(s, "url", r->url);
 		obs_data_set_bool(s, "is_local_file", false);
-		obs_data_set_int(s, "width", 400);
-		obs_data_set_int(s, "height", 300);
+		obs_data_set_int(s, "width", BROWSER_W);
+		obs_data_set_int(s, "height", BROWSER_H);
 		obs_data_set_bool(s, "fps_custom", true);
 		obs_data_set_int(s, "fps", 10);
 		obs_data_set_bool(s, "reroute_audio", true); /* nunca a los altavoces */
@@ -212,6 +268,8 @@ static void ui_create_browser(void *param)
 		if (browser) {
 			obs_source_set_muted(browser, true);
 			obs_source_inc_showing(browser);
+			obs_source_inc_active(browser);
+			set_draw_source(browser);
 		}
 	}
 	bfree(r);
@@ -278,6 +336,10 @@ static void begin_check(void)
 		 q.port, channel, r->id, limit, wait_live);
 	q.checking = true;
 	q.check_started = os_gettime_ns();
+	q.page_ok = false;
+	q.page_retries = 0;
+	q.page_check_at = q.check_started + (uint64_t)PAGE_WAIT_S * SEC;
+	snprintf(q.check_url, sizeof(q.check_url), "%s", r->url);
 	q.timeout_at = q.check_started + (uint64_t)(limit + 10) * SEC;
 
 	struct dstr t = {0};
@@ -326,11 +388,30 @@ static void on_result(const char *path, const char *query, void *data)
 	ql_query_get(query, "calidades", list, 4096);
 
 	pthread_mutex_lock(&q.mtx);
+	if (strcmp(path, "/comprobador.html") == 0) {
+		blog(LOG_INFO, "[Qualitron] el navegador ha pedido la pagina del comprobador (id %s)", id);
+		pthread_mutex_unlock(&q.mtx);
+		bfree(list);
+		return;
+	}
+	if (strcmp(path, "/aviso") == 0) {
+		char paso[32], detalle[320], ms[16];
+		ql_query_get(query, "paso", paso, sizeof(paso));
+		ql_query_get(query, "detalle", detalle, sizeof(detalle));
+		ql_query_get(query, "ms", ms, sizeof(ms));
+		blog(LOG_INFO, "[Qualitron] comprobador (id %s, %s ms): %s %s", id, ms, paso, detalle);
+		if (q.checking && atoi(id) == q.check_id)
+			q.page_ok = true;
+		pthread_mutex_unlock(&q.mtx);
+		bfree(list);
+		return;
+	}
 	if (!q.checking || atoi(id) != q.check_id) {
 		pthread_mutex_unlock(&q.mtx);
 		bfree(list);
 		return;
 	}
+	q.page_ok = true;
 	if (strcmp(estado, "esperando") == 0) {
 		/* aviso intermedio: Twitch aun no muestra el directo; la pagina sigue */
 		set_status(QL_LIGHT_CHECKING, T_("Estado.Esperando"), T_("Estado.Esperando.Detalle"), false, false);
@@ -348,8 +429,15 @@ static void on_result(const char *path, const char *query, void *data)
 	blog(LOG_INFO, "[Qualitron] reproductor: %s, %d calidades (%s); pagina %s ms, total %.1f s", estado, n, list,
 	     ms[0] ? ms : "?", (double)(os_gettime_ns() - q.check_started) / 1e9);
 
-	if (strcmp(estado, "error") == 0) {
-		set_status(QL_LIGHT_OFF, T_("Estado.Error"), T_("Estado.Error.Detalle"), false, false);
+	char motivo[32];
+	ql_query_get(query, "motivo", motivo, sizeof(motivo));
+	if (strcmp(estado, "sinpagina") == 0) {
+		set_status(QL_LIGHT_OFF, T_("Estado.Error"), T_("Estado.SinPagina.Detalle"), false, false);
+	} else if (strcmp(estado, "error") == 0) {
+		blog(LOG_WARNING, "[Qualitron] fallo del comprobador: %s", motivo[0] ? motivo : "desconocido");
+		set_status(QL_LIGHT_OFF, T_("Estado.Error"),
+			   T_(strcmp(motivo, "reproductor") == 0 ? "Estado.SinReproductor.Detalle" : "Estado.Error.Detalle"),
+			   false, false);
 	} else if (n >= 2) {
 		set_status(QL_LIGHT_GREEN, T_("Estado.Verde"), summary, false, false);
 	} else if (n == 1) {
@@ -379,6 +467,28 @@ static void *timer_thread(void *arg)
 		if (q.check_at && now >= q.check_at) {
 			q.check_at = 0;
 			begin_check();
+		}
+		if (q.checking && !q.page_ok && q.page_check_at && now >= q.page_check_at) {
+			/* la pagina no ha dado ninguna senal: se abre otra vez y, si sigue
+			 * igual, se avisa en vez de quedarse en ambar */
+			if (q.page_retries < 1) {
+				q.page_retries++;
+				q.page_check_at = now + (uint64_t)PAGE_WAIT_S * SEC;
+				blog(LOG_WARNING, "[Qualitron] la pagina del comprobador no responde en %d s; la abro otra vez",
+				     PAGE_WAIT_S);
+				struct check_req *r = bzalloc(sizeof(*r));
+				r->id = q.check_id;
+				snprintf(r->url, sizeof(r->url), "%s", q.check_url);
+				obs_queue_task(OBS_TASK_UI, ui_create_browser, r, false);
+			} else {
+				q.page_check_at = 0;
+				blog(LOG_WARNING, "[Qualitron] la pagina del comprobador (%s) no ha llegado a abrirse", q.check_url);
+				pthread_mutex_unlock(&q.mtx);
+				char query[64];
+				snprintf(query, sizeof(query), "id=%d&estado=sinpagina", q.check_id);
+				on_result("/resultado", query, NULL);
+				pthread_mutex_lock(&q.mtx);
+			}
 		}
 		if (q.checking && q.timeout_at && now >= q.timeout_at) {
 			/* el reproductor no ha contestado: se trata como "aun no te ve" */
@@ -599,6 +709,7 @@ void qualitron_init(void)
 		blog(LOG_INFO, "[Qualitron] comprobador en http://localhost:%d (solo este equipo)", q.port);
 
 	add_dock();
+	obs_add_main_render_callback(draw_browser, NULL);
 	ql_twitch_init();
 	q.stop = false;
 	os_event_init(&q.wake, OS_EVENT_TYPE_AUTO);
@@ -616,11 +727,21 @@ void qualitron_shutdown(void)
 	q.thread_ok = false;
 	ql_server_stop();
 	ql_twitch_shutdown();
+	obs_remove_main_render_callback(draw_browser, NULL);
+	set_draw_source(NULL);
+	if (draw_tex) {
+		obs_enter_graphics();
+		gs_texrender_destroy(draw_tex);
+		obs_leave_graphics();
+		draw_tex = NULL;
+	}
 	if (q.wake)
 		os_event_destroy(q.wake);
 	q.wake = NULL;
 	/* la fuente se suelta en el hilo de la interfaz, si aun existe */
 	if (browser) {
+		obs_source_dec_active(browser);
+		obs_source_dec_showing(browser);
 		obs_source_release(browser);
 		browser = NULL;
 	}

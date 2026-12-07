@@ -72,10 +72,10 @@ int main(int argc, char **argv)
 	ql_dock_update(QL_UI_ABI, QL_LIGHT_RESTART, text("Estado.Reinicio"), "Reinicio el directo en 8 segundos (intento 1 de 3). Pulsa «Cancelar reinicio» si no quieres.", 0, 1);
 	ql_dock_set_account(QL_UI_ABI, QL_ACCOUNT_ON, "darthpoti", "", "", "");
 	ql_stream_info in = {};
-	strcpy(in.title, "Warzone con la comunidad | !discord !redes");
-	strcpy(in.category, "Call of Duty: Warzone");
-	strcpy(in.category_id, "512710");
-	strcpy(in.tags, "Español,FPS,Comunidad");
+	strcpy(in.title, "Charlando con la comunidad | !discord !redes");
+	strcpy(in.category, "Just Chatting");
+	strcpy(in.category_id, "509658");
+	strcpy(in.tags, "Español,Charla,Comunidad");
 	strcpy(in.language, "es");
 	in.live = 1;
 	in.viewers = 37;

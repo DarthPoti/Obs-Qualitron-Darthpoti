@@ -13,6 +13,16 @@ static volatile int done = 0;
 static void on_result(const char *path, const char *query, void *data)
 {
 	char estado[32], cal[2048], resumen[512];
+	if (strcmp(path, "/aviso") == 0) {
+		char paso[32], det[320];
+		ql_query_get(query, "paso", paso, sizeof(paso));
+		ql_query_get(query, "detalle", det, sizeof(det));
+		printf("PASO %s %.80s\n", paso, det);
+		fflush(stdout);
+		return;
+	}
+	if (strcmp(path, "/resultado") != 0)
+		return;
 	ql_query_get(query, "estado", estado, sizeof(estado));
 	ql_query_get(query, "calidades", cal, sizeof(cal));
 	if (strcmp(estado, "esperando") == 0) {

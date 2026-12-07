@@ -1,5 +1,13 @@
 # Historial de cambios de Qualitron by DarthPoti
 
+## 1.0.1 - 2026-12-07
+
+- Arreglado en Mac: el semáforo se quedaba en ámbar («Comprobando calidades…») porque el navegador de OBS no cargaba el reproductor de Twitch oculto. Ahora se dibuja por dentro, sin salir en el directo.
+- Si el comprobador o el reproductor de Twitch no arrancan, el semáforo lo avisa a los pocos segundos y explica qué revisar, en vez de quedarse esperando.
+- El registro de OBS cuenta cada paso de la comprobación, para encontrar fallos más rápido.
+- Servidor interno más robusto (cierra bien las conexiones en macOS).
+- Imágenes de la guía sin marcas de juegos.
+
 ## 1.0.0 - 2026-12-07
 
 Primera versión.

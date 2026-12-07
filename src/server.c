@@ -85,7 +85,11 @@ int ql_query_get(const char *query, const char *key, char *out, size_t outsz)
 static void send_all(sock_t s, const char *buf, size_t len)
 {
 	while (len > 0) {
+#ifdef MSG_NOSIGNAL
+		int n = send(s, buf, (int)len, MSG_NOSIGNAL);
+#else
 		int n = send(s, buf, (int)len, 0);
+#endif
 		if (n <= 0)
 			return;
 		buf += n;
@@ -110,14 +114,16 @@ static void handle(sock_t c)
 {
 	char req[8192];
 	size_t got = 0;
-	/* solo hace falta la primera linea: "GET /ruta?consulta HTTP/1.1" */
+	/* se lee la peticion ENTERA (hasta la linea en blanco): si se cierra con
+	 * datos sin leer, algunos sistemas (macOS) cortan la conexion con un RST
+	 * y el navegador pierde la respuesta */
 	while (got < sizeof(req) - 1) {
 		int n = recv(c, req + got, (int)(sizeof(req) - 1 - got), 0);
 		if (n <= 0)
 			break;
 		got += (size_t)n;
 		req[got] = 0;
-		if (strstr(req, "\r\n"))
+		if (strstr(req, "\r\n\r\n"))
 			break;
 	}
 	req[got] = 0;
@@ -139,7 +145,9 @@ static void handle(sock_t c)
 
 	if (strcmp(target, "/comprobador.html") == 0 && srv_html) {
 		reply(c, "200 OK", "text/html; charset=utf-8", srv_html);
-	} else if (strcmp(target, "/resultado") == 0) {
+		if (srv_cb)
+			srv_cb(target, q, srv_data);
+	} else if (strcmp(target, "/resultado") == 0 || strcmp(target, "/aviso") == 0) {
 		reply(c, "204 No Content", "text/plain", "");
 		if (srv_cb)
 			srv_cb(target, q, srv_data);
@@ -181,8 +189,28 @@ static void *server_loop(void *arg)
 #else
 			struct timeval cto = {3, 0};
 			setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &cto, sizeof(cto));
+#ifdef SO_NOSIGPIPE
+			int one = 1; /* macOS: que un navegador que cuelga antes no tumbe OBS */
+			setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
 #endif
 			handle(c);
+			/* cierre ordenado: avisar del fin y vaciar lo que quede */
+#ifdef _WIN32
+			shutdown(c, SD_SEND);
+#else
+			shutdown(c, SHUT_WR);
+#endif
+#ifdef _WIN32
+			DWORD dto = 200;
+			setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char *)&dto, sizeof(dto));
+#else
+			struct timeval dto = {0, 200000};
+			setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &dto, sizeof(dto));
+#endif
+			char drain[512];
+			for (int k = 0; k < 8 && recv(c, drain, (int)sizeof(drain), 0) > 0; k++)
+				;
 			close_sock(c);
 		}
 	}

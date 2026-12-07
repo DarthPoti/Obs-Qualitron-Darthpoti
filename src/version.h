@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 #ifndef QUALITRON_VERSION
-#define QUALITRON_VERSION "1.0.0"
+#define QUALITRON_VERSION "1.0.1"
 #endif
 #define QUALITRON_REPO "DarthPoti/Obs-Qualitron-DarthPoti"
 /* aplicacion de Twitch de Qualitron (cliente publico: no es un secreto) */
