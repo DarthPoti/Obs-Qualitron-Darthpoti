@@ -277,6 +277,28 @@ char *ql_plat_api(struct ql_plat *p, const char *method, const char *url, const 
 	return NULL;
 }
 
+char *ql_plat_api_bin(struct ql_plat *p, const char *method, const char *url, const char *content_type,
+		      const void *data, size_t len, long *st)
+{
+	for (int attempt = 0; attempt < 2; attempt++) {
+		struct dstr h = {0};
+		pthread_mutex_lock(&p->mtx);
+		dstr_printf(&h, "Authorization: Bearer %s\r\nAccept: application/json\r\nContent-Type: %s\r\n",
+			    p->access, content_type);
+		pthread_mutex_unlock(&p->mtx);
+		char *res = ql_http_bin(method, url, h.array, data, len, st);
+		dstr_free(&h);
+		if (*st == 401 && attempt == 0) {
+			bfree(res);
+			if (!p->ops->refresh(p))
+				return NULL;
+			continue;
+		}
+		return res;
+	}
+	return NULL;
+}
+
 /* ---------- hilo ---------- */
 
 static void *worker(void *arg)
@@ -295,6 +317,8 @@ static void *worker(void *arg)
 		struct ql_stream_info save = p->pending_save;
 		char search[128];
 		snprintf(search, sizeof(search), "%s", p->pending_search);
+		char thumb[1024];
+		snprintf(thumb, sizeof(thumb), "%s", p->pending_thumb);
 		bool live = os_gettime_ns() >= p->next_live;
 		if (live)
 			p->next_live = p->live_periodic ? os_gettime_ns() + LIVE_REFRESH_S * SEC : UINT64_MAX;
@@ -318,6 +342,8 @@ static void *worker(void *arg)
 			p->ops->save(p, &save);
 		if (jobs & PJOB_SEARCH)
 			p->ops->search(p, search);
+		if ((jobs & PJOB_THUMB) && p->ops->thumbnail)
+			p->ops->thumbnail(p, thumb);
 		if (jobs & PJOB_RELOAD)
 			p->ops->reload(p, false);
 		else if (connected && (live || (jobs & PJOB_LIVE)) && p->ops->live)
@@ -401,6 +427,14 @@ void ql_plat_save(struct ql_plat *p, const struct ql_stream_info *info)
 	p->pending_save = *info;
 	pthread_mutex_unlock(&p->mtx);
 	ql_plat_add_job(p, PJOB_SAVE);
+}
+
+void ql_plat_thumbnail(struct ql_plat *p, const char *path)
+{
+	pthread_mutex_lock(&p->mtx);
+	snprintf(p->pending_thumb, sizeof(p->pending_thumb), "%s", path ? path : "");
+	pthread_mutex_unlock(&p->mtx);
+	ql_plat_add_job(p, PJOB_THUMB);
 }
 
 void ql_plat_search(struct ql_plat *p, const char *query)

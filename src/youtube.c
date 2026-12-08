@@ -548,6 +548,79 @@ static void yt_save(struct ql_plat *p, struct ql_stream_info *in)
 	}
 }
 
+/* ---------- miniatura ---------- */
+
+#define THUMB_MAX (2 * 1024 * 1024) /* limite de YouTube: 2 MB */
+
+/* lee el archivo entero (sin os_fopen: con MinGW mezclaria CRT con OBS) */
+static void *read_file(const char *path, size_t *len)
+{
+	FILE *f = NULL;
+#ifdef _WIN32
+	wchar_t *w = NULL;
+	if (os_utf8_to_wcs_ptr(path, 0, &w))
+		f = _wfopen(w, L"rb");
+	bfree(w);
+#else
+	f = fopen(path, "rb");
+#endif
+	if (!f)
+		return NULL;
+	char *buf = bmalloc(THUMB_MAX + 1);
+	size_t n = fread(buf, 1, THUMB_MAX + 1, f);
+	fclose(f);
+	*len = n;
+	return buf;
+}
+
+static void yt_thumbnail(struct ql_plat *p, const char *path)
+{
+	if (!yt.video_id[0]) {
+		ql_plat_ui_message(p, T_("YouTube.SinDirecto"), true);
+		return;
+	}
+	size_t len = 0;
+	unsigned char *img = path && *path ? read_file(path, &len) : NULL;
+	if (!img || len < 8) {
+		bfree(img);
+		ql_plat_ui_message(p, T_("YouTube.Miniatura.NoAbre"), true);
+		return;
+	}
+	if (len > THUMB_MAX) {
+		bfree(img);
+		ql_plat_ui_message(p, T_("YouTube.Miniatura.Grande"), true);
+		return;
+	}
+	const char *type = NULL;
+	if (img[0] == 0xFF && img[1] == 0xD8)
+		type = "image/jpeg";
+	else if (memcmp(img, "\x89PNG", 4) == 0)
+		type = "image/png";
+	if (!type) {
+		bfree(img);
+		ql_plat_ui_message(p, T_("YouTube.Miniatura.Formato"), true);
+		return;
+	}
+	ql_plat_ui_message(p, T_("YouTube.Miniatura.Subiendo"), false);
+	struct dstr url = {0};
+	dstr_printf(&url, "https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=%s&uploadType=media",
+		    yt.video_id);
+	long st = 0;
+	char *res = ql_plat_api_bin(p, "POST", url.array, type, img, len, &st);
+	dstr_free(&url);
+	bfree(img);
+	if (st == 200) {
+		blog(LOG_INFO, "[Qualitron] miniatura cambiada en YouTube");
+		ql_plat_ui_message(p, T_("YouTube.Miniatura.Hecho"), false);
+	} else if (st == 403 && res && !strstr(res, "quotaExceeded")) {
+		blog(LOG_WARNING, "[Qualitron] YouTube miniatura: 403");
+		ql_plat_ui_message(p, T_("YouTube.Miniatura.SinPermiso"), true);
+	} else if (p->access[0]) {
+		show_error(p, st, res);
+	}
+	bfree(res);
+}
+
 static const struct ql_plat_ops yt_ops = {
 	.connect = yt_connect,
 	.refresh = yt_refresh,
@@ -556,6 +629,7 @@ static const struct ql_plat_ops yt_ops = {
 	.search = yt_search,
 	.live = yt_live,
 	.revoke = yt_revoke,
+	.thumbnail = yt_thumbnail,
 };
 
 /* ---------- lo que usa el resto del plugin ---------- */

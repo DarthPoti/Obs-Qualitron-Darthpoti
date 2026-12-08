@@ -18,7 +18,10 @@
 #include <QCompleter>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
+#include <QPixmap>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHash>
@@ -432,6 +435,17 @@ private:
 				lang_->addItem(QString::fromUtf8(l[1]), QString::fromLatin1(l[0]));
 			form->addRow(t("Panel.Idioma"), lang_);
 		}
+		if (youtube_) {
+			auto *th = new QHBoxLayout();
+			thumbPreview_ = new QLabel(form_);
+			thumbPreview_->setVisible(false);
+			auto *pick = new QPushButton(t("Panel.YouTube.Miniatura.Elegir"), form_);
+			pick->setToolTip(t("Panel.YouTube.Miniatura.Ayuda"));
+			th->addWidget(thumbPreview_);
+			th->addWidget(pick, 1);
+			form->addRow(t("Panel.YouTube.Miniatura"), th);
+			QObject::connect(pick, &QPushButton::clicked, this, [this]() { pickThumbnail(); });
+		}
 		fv->addLayout(form);
 
 		if (youtube_) {
@@ -507,6 +521,28 @@ private:
 		});
 		QObject::connect(save_, &QPushButton::clicked, this, [this]() { save(); });
 		QObject::connect(title_edit_, &QLineEdit::returnPressed, this, [this]() { save(); });
+	}
+
+	void pickThumbnail()
+	{
+		QString f = QFileDialog::getOpenFileName(this, t("Panel.YouTube.Miniatura.Elegir"), QString(),
+							 t("Panel.YouTube.Miniatura.Filtro") +
+								 QStringLiteral(" (*.jpg *.jpeg *.png)"));
+		if (f.isEmpty())
+			return;
+		if (QFileInfo(f).size() > 2 * 1024 * 1024) {
+			setMessage(t("YouTube.Miniatura.Grande"), true);
+			return;
+		}
+		QPixmap px(f);
+		if (!px.isNull()) {
+			thumbPreview_->setPixmap(px.scaled(64, 36, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+			thumbPreview_->setVisible(true);
+		}
+		if (cb_.thumbnail_set) {
+			QByteArray b = f.toUtf8();
+			cb_.thumbnail_set(cb_.data, plat_, b.constData());
+		}
 	}
 
 	void updateCounter()
@@ -598,6 +634,7 @@ private:
 	QComboBox *catCombo_ = nullptr, *lang_ = nullptr;
 	QLabel *counter_ = nullptr, *msg_ = nullptr;
 	QCheckBox *branded_ = nullptr, *kids_ = nullptr, *ccl_[CCL_COUNT] = {};
+	QLabel *thumbPreview_ = nullptr;
 	QStringListModel *model_ = nullptr;
 	QCompleter *completer_ = nullptr;
 	QTimer *search_ = nullptr, *uptime_ = nullptr;

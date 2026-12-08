@@ -21,6 +21,7 @@ enum {
 	PJOB_SEARCH = 1 << 3,
 	PJOB_LIVE = 1 << 4,
 	PJOB_REVOKE = 1 << 5,
+	PJOB_THUMB = 1 << 6,
 };
 
 struct ql_plat;
@@ -38,6 +39,8 @@ struct ql_plat_ops {
 	void (*live)(struct ql_plat *p);
 	/* retirar el permiso en la plataforma al desconectar */
 	void (*revoke)(struct ql_plat *p, const char *access, const char *refresh);
+	/* cambiar la miniatura con la imagen de ese archivo (puede ser NULL) */
+	void (*thumbnail)(struct ql_plat *p, const char *path);
 };
 
 struct ql_plat {
@@ -61,6 +64,7 @@ struct ql_plat {
 
 	struct ql_stream_info pending_save;
 	char pending_search[128];
+	char pending_thumb[1024];
 	char revoke_access[2048], revoke_refresh[1024]; /* al desconectar (en el hilo) */
 	uint64_t next_live;
 	bool live_periodic; /* false: "en directo" solo tras empezar/acabar el directo */
@@ -77,6 +81,7 @@ void ql_plat_cancel(struct ql_plat *p);
 void ql_plat_disconnect(struct ql_plat *p);
 void ql_plat_save(struct ql_plat *p, const struct ql_stream_info *info);
 void ql_plat_search(struct ql_plat *p, const char *query);
+void ql_plat_thumbnail(struct ql_plat *p, const char *path);
 void ql_plat_stream_changed(struct ql_plat *p);
 
 /* para las plataformas */
@@ -92,6 +97,9 @@ bool ql_plat_sleep_or_cancel(struct ql_plat *p, int secs);
 /* GET/POST/PATCH/PUT con "Authorization: Bearer"; si da 401 renueva el
  * token y repite. */
 char *ql_plat_api(struct ql_plat *p, const char *method, const char *url, const char *json, long *st);
+/* lo mismo con un cuerpo binario (content_type: "image/png"...) */
+char *ql_plat_api_bin(struct ql_plat *p, const char *method, const char *url, const char *content_type,
+		      const void *data, size_t len, long *st);
 /* error de la API -> mensaje en el panel y en el registro */
 void ql_plat_error(struct ql_plat *p, long st, const char *why);
 

@@ -4,7 +4,7 @@
 
 Versión estable.
 
-- **Nuevo: Kick y YouTube.** El panel «Información del directo» tiene pestañas Twitch, Kick y YouTube. En Kick cambias el título, la categoría y las etiquetas (inicio de sesión en la página oficial de Kick). En YouTube (beta) cambias el título, la categoría y «Hecho para niños» del directo en curso o del próximo programado (conexión con un código en google.com/device; mientras sea beta solo pueden entrar cuentas de prueba).
+- **Nuevo: Kick y YouTube.** El panel «Información del directo» tiene pestañas Twitch, Kick y YouTube. En Kick cambias el título, la categoría y las etiquetas (inicio de sesión en la página oficial de Kick). En YouTube (beta) cambias el título, la categoría, la miniatura y «Hecho para niños» del directo en curso o del próximo programado (conexión con un código en google.com/device; mientras sea beta solo pueden entrar cuentas de prueba: pide acceso en jotoquemon@gmail.com).
 - Menú más ordenado: todo lo de Qualitron está ahora en **Herramientas › CodePoti › Qualitron** (submenú común a los plugins de DarthPoti).
 - Desconectar una cuenta ya no puede dejar OBS esperando si la conexión a internet va lenta.
 - Reinicio automático del directo en 1 segundo (antes 8) en cuanto se confirma que no hay calidades. Se puede seguir cancelando con «Cancelar reinicio».

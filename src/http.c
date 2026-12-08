@@ -34,7 +34,8 @@ char *ql_url_encode(const char *s)
 #include <windows.h>
 #include <winhttp.h>
 
-char *ql_http(const char *method, const char *url, const char *headers, const char *body, long *status)
+char *ql_http_bin(const char *method, const char *url, const char *headers, const void *body, size_t body_len,
+		  long *status)
 {
 	URL_COMPONENTS uc;
 	wchar_t host[256], path[4096];
@@ -67,7 +68,7 @@ char *ql_http(const char *method, const char *url, const char *headers, const ch
 			  WINHTTP_NO_PROXY_BYPASS, 0);
 	if (!ses)
 		goto fin;
-	WinHttpSetTimeouts(ses, 10000, 10000, 15000, 20000);
+	WinHttpSetTimeouts(ses, 10000, 10000, body_len > 65536 ? 60000 : 15000, body_len > 65536 ? 60000 : 20000);
 	con = WinHttpConnect(ses, host, uc.nPort, 0);
 	if (!con)
 		goto fin;
@@ -75,7 +76,7 @@ char *ql_http(const char *method, const char *url, const char *headers, const ch
 				 WINHTTP_FLAG_SECURE);
 	if (!req)
 		goto fin;
-	DWORD blen = body ? (DWORD)strlen(body) : 0;
+	DWORD blen = body ? (DWORD)body_len : 0;
 	if (!WinHttpSendRequest(req, wheaders ? wheaders : WINHTTP_NO_ADDITIONAL_HEADERS, wheaders ? (DWORD)-1 : 0,
 				blen ? (LPVOID)body : WINHTTP_NO_REQUEST_DATA, blen, blen, 0) ||
 	    !WinHttpReceiveResponse(req, NULL))
@@ -141,7 +142,8 @@ static size_t on_data(void *ptr, size_t size, size_t n, void *user)
 	return add;
 }
 
-char *ql_http(const char *method, const char *url, const char *headers, const char *body, long *status)
+char *ql_http_bin(const char *method, const char *url, const char *headers, const void *body, size_t body_len,
+		  long *status)
 {
 	struct membuf m = {0};
 	struct curl_slist *hl = NULL;
@@ -165,14 +167,16 @@ char *ql_http(const char *method, const char *url, const char *headers, const ch
 	curl_easy_setopt(c, CURLOPT_URL, url);
 	curl_easy_setopt(c, CURLOPT_USERAGENT, "Qualitron");
 	curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, method);
-	curl_easy_setopt(c, CURLOPT_TIMEOUT, 20L);
+	curl_easy_setopt(c, CURLOPT_TIMEOUT, body_len > 65536 ? 60L : 20L);
 	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
 	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
 	curl_easy_setopt(c, CURLOPT_WRITEDATA, &m);
 	if (hl)
 		curl_easy_setopt(c, CURLOPT_HTTPHEADER, hl);
-	if (body)
+	if (body) {
+		curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body_len);
 		curl_easy_setopt(c, CURLOPT_POSTFIELDS, body);
+	}
 	CURLcode r = curl_easy_perform(c);
 	curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, status);
 	curl_easy_cleanup(c);
@@ -187,3 +191,8 @@ char *ql_http(const char *method, const char *url, const char *headers, const ch
 	return m.data;
 }
 #endif
+
+char *ql_http(const char *method, const char *url, const char *headers, const char *body, long *status)
+{
+	return ql_http_bin(method, url, headers, body, body ? strlen(body) : 0, status);
+}

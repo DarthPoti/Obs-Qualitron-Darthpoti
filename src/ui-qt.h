@@ -20,7 +20,7 @@ extern "C" {
 #define QL_UI_API
 #endif
 
-#define QL_UI_ABI 3
+#define QL_UI_ABI 4
 
 /* luces del semaforo */
 enum ql_light {
@@ -85,6 +85,8 @@ struct ql_dock_callbacks {
 	void (*info_reload)(void *data, int plat);
 	void (*info_save)(void *data, int plat, const struct ql_stream_info *info);
 	void (*category_search)(void *data, int plat, const char *query);
+	/* miniatura del directo (solo YouTube): ruta de la imagen en UTF-8 */
+	void (*thumbnail_set)(void *data, int plat, const char *path);
 	void *data;
 };
 

@@ -682,6 +682,13 @@ static void cb_info_search(void *data, int plat, const char *query)
 		ql_plat_search(other(plat), query);
 }
 
+static void cb_thumbnail(void *data, int plat, const char *path)
+{
+	(void)data;
+	if (plat == QL_PLAT_YOUTUBE)
+		ql_plat_thumbnail(ql_youtube(), path);
+}
+
 static void streams_changed(void)
 {
 	ql_twitch_stream_changed();
@@ -786,6 +793,7 @@ static void add_dock(void)
 		.info_reload = cb_info_reload,
 		.info_save = cb_info_save,
 		.category_search = cb_info_search,
+		.thumbnail_set = cb_thumbnail,
 	};
 	void *w = ui->dock_create(QL_UI_ABI, footer.array, &q.cfg, &cb);
 	dstr_free(&footer);
