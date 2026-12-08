@@ -821,6 +821,17 @@ private:
 		wait_->setSuffix(t("Panel.Segundos"));
 		wait_->setValue(s->wait_seconds);
 		form->addRow(t("Panel.Espera"), wait_);
+		vod_ = new QCheckBox(t("Panel.Vods"), box);
+		vod_->setChecked(s->vod_delete != 0);
+		vod_->setToolTip(t("Panel.Vods.Ayuda"));
+		form->addRow(vod_);
+		vodMin_ = new QSpinBox(box);
+		vodMin_->setRange(1, 600);
+		vodMin_->setSuffix(t("Panel.Minutos"));
+		vodMin_->setValue(s->vod_minutes > 0 ? s->vod_minutes : 5);
+		vodMin_->setEnabled(vod_->isChecked());
+		vodMin_->setToolTip(t("Panel.Vods.Ayuda"));
+		form->addRow(t("Panel.Vods.Minutos"), vodMin_);
 		box->setVisible(false);
 		root->addWidget(box);
 
@@ -832,6 +843,9 @@ private:
 		QObject::connect(auto_, &QCheckBox::toggled, this, [this](bool) { saveSettings(); });
 		QObject::connect(max_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) { saveSettings(); });
 		QObject::connect(wait_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) { saveSettings(); });
+		QObject::connect(vod_, &QCheckBox::toggled, this, [this](bool) { saveSettings(); });
+		QObject::connect(vodMin_, QOverload<int>::of(&QSpinBox::valueChanged), this,
+				 [this](int) { saveSettings(); });
 	}
 
 	void saveSettings()
@@ -841,7 +855,10 @@ private:
 		s.auto_restart = auto_->isChecked() ? 1 : 0;
 		s.max_restarts = max_->value();
 		s.wait_seconds = wait_->value();
+		s.vod_delete = vod_->isChecked() ? 1 : 0;
+		s.vod_minutes = vodMin_->value();
 		max_->setEnabled(auto_->isChecked());
+		vodMin_->setEnabled(vod_->isChecked());
 		if (cb_.settings_changed)
 			cb_.settings_changed(cb_.data, &s);
 	}
@@ -856,8 +873,8 @@ private:
 	PlatformBox *boxes_[QL_PLAT_COUNT];
 	/* ajustes del semaforo */
 	QLineEdit *channel_;
-	QCheckBox *auto_;
-	QSpinBox *max_, *wait_;
+	QCheckBox *auto_, *vod_;
+	QSpinBox *max_, *wait_, *vodMin_;
 };
 
 QPointer<Dock> g_dock;

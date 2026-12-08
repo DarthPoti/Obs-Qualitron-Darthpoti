@@ -12,6 +12,7 @@
  * Twitch no tiene ninguna API publica para saber esto; el reproductor para
  * webs (https://dev.twitch.tv/docs/embed/) si lo dice con getQualities().
  */
+#include <time.h>
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <util/config-file.h>
@@ -63,6 +64,7 @@ static struct {
 	bool restarting; /* hemos parado el directo y toca volver a empezarlo */
 	bool we_started; /* el proximo "directo iniciado" lo hemos pedido nosotros */
 	bool streaming;
+	int64_t stream_start; /* hora unix a la que empezo el directo en OBS */
 	bool manual;     /* comprobacion pedida con el boton */
 	bool final_stop; /* hemos parado el directo tras agotar los reinicios */
 
@@ -140,6 +142,8 @@ static void load_settings(void)
 	obs_data_set_default_bool(d, "reiniciar_auto", false);
 	obs_data_set_default_int(d, "reinicios_max", 3);
 	obs_data_set_default_int(d, "espera_segundos", 2);
+	obs_data_set_default_bool(d, "borrar_directos_cortos", false);
+	obs_data_set_default_int(d, "borrar_directos_minutos", 5);
 	snprintf(q.cfg.channel, sizeof(q.cfg.channel), "%s", obs_data_get_string(d, "canal"));
 	q.cfg.auto_restart = obs_data_get_bool(d, "reiniciar_auto");
 	q.cfg.max_restarts = (int)obs_data_get_int(d, "reinicios_max");
@@ -148,6 +152,10 @@ static void load_settings(void)
 		q.cfg.max_restarts = 3;
 	if (q.cfg.wait_seconds < 0 || q.cfg.wait_seconds > 300)
 		q.cfg.wait_seconds = 2;
+	q.cfg.vod_delete = obs_data_get_bool(d, "borrar_directos_cortos");
+	q.cfg.vod_minutes = (int)obs_data_get_int(d, "borrar_directos_minutos");
+	if (q.cfg.vod_minutes < 1 || q.cfg.vod_minutes > 600)
+		q.cfg.vod_minutes = 5;
 	obs_data_release(d);
 	bfree(path);
 }
@@ -163,6 +171,8 @@ static void save_settings(void)
 		obs_data_set_bool(d, "reiniciar_auto", q.cfg.auto_restart != 0);
 		obs_data_set_int(d, "reinicios_max", q.cfg.max_restarts);
 		obs_data_set_int(d, "espera_segundos", q.cfg.wait_seconds);
+		obs_data_set_bool(d, "borrar_directos_cortos", q.cfg.vod_delete != 0);
+		obs_data_set_int(d, "borrar_directos_minutos", q.cfg.vod_minutes);
 		obs_data_save_json_safe(d, path, "tmp", "bak");
 		obs_data_release(d);
 	}
@@ -619,8 +629,12 @@ static void cb_settings(void *data, const struct ql_dock_settings *s)
 	pthread_mutex_lock(&q.mtx);
 	q.cfg = *s;
 	q.cfg.channel[sizeof(q.cfg.channel) - 1] = 0;
+	if (q.cfg.vod_minutes < 1 || q.cfg.vod_minutes > 600)
+		q.cfg.vod_minutes = 5;
 	save_settings();
+	bool vods = q.cfg.vod_delete != 0;
 	pthread_mutex_unlock(&q.mtx);
+	ql_twitch_short_vods(vods);
 }
 
 static struct ql_plat *other(int plat)
@@ -705,6 +719,7 @@ static void on_event(enum obs_frontend_event ev, void *data)
 	switch (ev) {
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED: {
 		q.streaming = true;
+		q.stream_start = (int64_t)time(NULL);
 		q.final_stop = false;
 		streams_changed();
 		q.manual = false;
@@ -724,6 +739,9 @@ static void on_event(enum obs_frontend_event ev, void *data)
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 		q.streaming = false;
 		streams_changed();
+		if (q.cfg.vod_delete && q.stream_start)
+			ql_twitch_stream_ended(q.stream_start, (int64_t)time(NULL), q.cfg.vod_minutes);
+		q.stream_start = 0;
 		if (q.restarting) {
 			q.restarting = false;
 			q.start_at = os_gettime_ns() + RESTART_PAUSE_S * SEC;
@@ -828,6 +846,7 @@ void qualitron_init(void)
 	add_dock();
 	obs_add_main_render_callback(draw_browser, NULL);
 	ql_twitch_init();
+	ql_twitch_short_vods(q.cfg.vod_delete != 0);
 	ql_kick_init();
 	ql_youtube_init();
 	q.stop = false;

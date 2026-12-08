@@ -52,6 +52,8 @@ struct ql_dock_settings {
 	int auto_restart; /* reiniciar el directo si no hay calidades */
 	int max_restarts; /* reinicios como maximo (1-10) */
 	int wait_seconds; /* segundos tras empezar el directo antes de mirar */
+	int vod_delete;   /* borrar el directo guardado en Twitch si ha durado poco */
+	int vod_minutes;  /* ...menos de estos minutos (1-600) */
 };
 
 /* informacion del directo, como la da y la recibe cada plataforma */

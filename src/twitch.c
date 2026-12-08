@@ -37,6 +37,7 @@ enum {
 	JOB_SEARCH = 1 << 3,
 	JOB_LIVE = 1 << 4,
 	JOB_REVOKE = 1 << 5,
+	JOB_VOD_HINT = 1 << 6,
 };
 
 static struct {
@@ -55,6 +56,17 @@ static struct {
 	char pending_search[128];
 	char revoke_token[128];
 	uint64_t next_live;
+
+	/* borrar el directo guardado (VOD) si ha durado poco */
+	bool want_videos;  /* la opcion esta activada: pedir el permiso al conectar */
+	bool videos_scope; /* la conexion actual tiene el permiso channel:manage:videos */
+	struct {
+		bool used;
+		int64_t start, stop; /* cuando empezo y acabo el directo en OBS (hora unix) */
+		int minutes;
+		int tries;
+		uint64_t next;
+	} vods[8];
 } tw = {.mtx = PTHREAD_MUTEX_INITIALIZER};
 
 /* ---------- guardar la cuenta ---------- */
@@ -68,6 +80,7 @@ static void load_account(void)
 		snprintf(tw.refresh, sizeof(tw.refresh), "%s", obs_data_get_string(d, "refresh_token"));
 		snprintf(tw.user_id, sizeof(tw.user_id), "%s", obs_data_get_string(d, "user_id"));
 		snprintf(tw.login, sizeof(tw.login), "%s", obs_data_get_string(d, "login"));
+		tw.videos_scope = obs_data_get_bool(d, "permiso_videos");
 		obs_data_release(d);
 	}
 	bfree(path);
@@ -99,6 +112,7 @@ static void save_account(void)
 			obs_data_set_string(d, "refresh_token", tw.refresh);
 			obs_data_set_string(d, "user_id", tw.user_id);
 			obs_data_set_string(d, "login", tw.login);
+			obs_data_set_bool(d, "permiso_videos", tw.videos_scope);
 			obs_data_save_json_safe(d, path, "tmp", "bak");
 			obs_data_release(d);
 		}
@@ -307,8 +321,12 @@ static void job_connect(void)
 {
 	tw.cancel_connect = false;
 	ui_account(QL_ACCOUNT_BUSY, NULL, NULL, NULL);
+	/* el permiso de borrar videos solo se pide si esa opcion esta activada */
+	bool videos = tw.want_videos;
+	const char *scopes = videos ? "channel%3Amanage%3Abroadcast+channel%3Amanage%3Avideos"
+				    : "channel%3Amanage%3Abroadcast";
 	struct dstr body = {0};
-	dstr_printf(&body, "client_id=%s&scopes=%s", tw.client_id, "channel%3Amanage%3Abroadcast");
+	dstr_printf(&body, "client_id=%s&scopes=%s", tw.client_id, scopes);
 	long st = 0;
 	char *res = ql_http("POST", ID_URL "/device", "Content-Type: application/x-www-form-urlencoded\r\n",
 			    body.array, &st);
@@ -343,7 +361,7 @@ static void job_connect(void)
 		dstr_printf(&b,
 			    "client_id=%s&scopes=%s&device_code=%s"
 			    "&grant_type=urn%%3Aietf%%3Aparams%%3Aoauth%%3Agrant-type%%3Adevice_code",
-			    tw.client_id, "channel%3Amanage%3Abroadcast", device);
+			    tw.client_id, scopes, device);
 		long s2 = 0;
 		char *r2 = ql_http("POST", ID_URL "/token", "Content-Type: application/x-www-form-urlencoded\r\n",
 				   b.array, &s2);
@@ -354,6 +372,7 @@ static void job_connect(void)
 			pthread_mutex_lock(&tw.mtx);
 			snprintf(tw.access, sizeof(tw.access), "%s", obs_data_get_string(t, "access_token"));
 			snprintf(tw.refresh, sizeof(tw.refresh), "%s", obs_data_get_string(t, "refresh_token"));
+			tw.videos_scope = videos;
 			pthread_mutex_unlock(&tw.mtx);
 			obs_data_release(t);
 			if (fetch_user()) {
@@ -602,6 +621,165 @@ static void job_search(const char *query)
 	bfree(res);
 }
 
+/* ---------- borrar el directo guardado si ha durado poco ---------- */
+
+#define SEC_NS 1000000000ULL
+
+/* "2026-12-08T14:00:00Z" -> hora unix (0 si no se entiende) */
+static int64_t parse_time(const char *s)
+{
+	int y, mo, d, h, mi, se;
+	if (!s || sscanf(s, "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &se) != 6)
+		return 0;
+	/* dias desde 1970 (algoritmo civil) */
+	y -= mo <= 2;
+	int64_t era = (y >= 0 ? y : y - 399) / 400;
+	int64_t yoe = y - era * 400;
+	int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+	int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	int64_t days = era * 146097 + doe - 719468;
+	return days * 86400 + h * 3600 + mi * 60 + se;
+}
+
+/* "1h2m3s" -> segundos (-1 si no se entiende) */
+static int parse_duration(const char *s)
+{
+	int total = 0, n = 0;
+	bool any = false;
+	if (!s || !*s)
+		return -1;
+	for (; *s; s++) {
+		if (*s >= '0' && *s <= '9') {
+			n = n * 10 + (*s - '0');
+			any = true;
+		} else if (*s == 'h') {
+			total += n * 3600;
+			n = 0;
+		} else if (*s == 'm') {
+			total += n * 60;
+			n = 0;
+		} else if (*s == 's') {
+			total += n;
+			n = 0;
+		} else {
+			return -1;
+		}
+	}
+	return any ? total : -1;
+}
+
+/* 1: resuelto (borrado o no hay que borrarlo); 0: aun no se puede saber, mirar luego */
+static int vod_check(int64_t start, int64_t stop, int minutes)
+{
+	struct dstr path = {0};
+	dstr_printf(&path, "/videos?user_id=%s&type=archive&first=10", tw.user_id);
+	long st = 0;
+	char *res = api("GET", path.array, NULL, &st);
+	dstr_free(&path);
+	obs_data_t *d = st == 200 ? parse(res) : NULL;
+	bfree(res);
+	if (!d)
+		return 0;
+	obs_data_array_t *arr = obs_data_get_array(d, "data");
+	char id[32] = "", stream_id[32] = "";
+	int dur = -1;
+	size_t index = 0;
+	for (size_t i = 0; arr && i < obs_data_array_count(arr) && !id[0]; i++) {
+		obs_data_t *v = obs_data_array_item(arr, i);
+		int64_t created = parse_time(obs_data_get_string(v, "created_at"));
+		/* solo el video de ESTE directo: creado entre que empezo y acabo en OBS */
+		if (created && created >= start - 120 && created <= stop + 30) {
+			snprintf(id, sizeof(id), "%s", obs_data_get_string(v, "id"));
+			snprintf(stream_id, sizeof(stream_id), "%s", obs_data_get_string(v, "stream_id"));
+			dur = parse_duration(obs_data_get_string(v, "duration"));
+			index = i;
+		}
+		obs_data_release(v);
+	}
+	obs_data_array_release(arr);
+	obs_data_release(d);
+	if (!id[0])
+		return 0; /* Twitch aun no lo ha publicado (o el canal no guarda los directos) */
+	if (dur < 0 || dur >= minutes * 60) {
+		blog(LOG_INFO, "[Qualitron] el directo guardado dura %d s: no se borra", dur);
+		return 1;
+	}
+
+	/* nunca borrar el video de un directo que sigue en marcha (Twitch a veces
+	 * junta en el mismo video un directo que se corta y vuelve enseguida) */
+	dstr_printf(&path, "/streams?user_id=%s", tw.user_id);
+	res = api("GET", path.array, NULL, &st);
+	dstr_free(&path);
+	d = st == 200 ? parse(res) : NULL;
+	bfree(res);
+	if (!d)
+		return 0;
+	arr = obs_data_get_array(d, "data");
+	bool live = arr && obs_data_array_count(arr) > 0;
+	bool same = false;
+	if (live) {
+		obs_data_t *s = obs_data_array_item(arr, 0);
+		same = strcmp(obs_data_get_string(s, "id"), stream_id) == 0;
+		obs_data_release(s);
+	}
+	obs_data_array_release(arr);
+	obs_data_release(d);
+	if (same) {
+		blog(LOG_INFO, "[Qualitron] ese directo guardado es del directo en marcha: no se borra");
+		return 1;
+	}
+	if (live && index == 0)
+		return 0; /* en directo y es el video mas nuevo: esperar a ver el del directo actual */
+
+	dstr_printf(&path, "/videos?id=%s", id);
+	res = api("DELETE", path.array, NULL, &st);
+	dstr_free(&path);
+	if (st == 200) {
+		struct dstr m = {0};
+		dstr_printf(&m, T_("Twitch.Vods.Borrado"), dur / 60, dur % 60);
+		ui_message(m.array, false);
+		blog(LOG_INFO, "[Qualitron] directo guardado de %d s borrado de Twitch (menos de %d min)", dur,
+		     minutes);
+		dstr_free(&m);
+	} else if (st == 401 || st == 403) {
+		pthread_mutex_lock(&tw.mtx);
+		tw.videos_scope = false;
+		pthread_mutex_unlock(&tw.mtx);
+		if (tw.access[0]) {
+			save_account();
+			ui_message(T_("Twitch.Vods.Reconectar"), true);
+		}
+		blog(LOG_WARNING, "[Qualitron] Twitch no deja borrar el directo guardado: %ld", st);
+	} else {
+		blog(LOG_WARNING, "[Qualitron] no se pudo borrar el directo guardado: %ld", st);
+	}
+	bfree(res);
+	return 1;
+}
+
+static void job_vods(void)
+{
+	static const int WAIT_S[] = {45, 120, 300};
+	for (size_t i = 0; i < sizeof(tw.vods) / sizeof(tw.vods[0]); i++) {
+		pthread_mutex_lock(&tw.mtx);
+		bool due = tw.vods[i].used && os_gettime_ns() >= tw.vods[i].next;
+		int64_t start = tw.vods[i].start, stop = tw.vods[i].stop;
+		int minutes = tw.vods[i].minutes, tries = tw.vods[i].tries;
+		pthread_mutex_unlock(&tw.mtx);
+		if (!due)
+			continue;
+		bool done = !tw.access[0] || !tw.videos_scope || vod_check(start, stop, minutes) || tries >= 2;
+		pthread_mutex_lock(&tw.mtx);
+		if (done) {
+			tw.vods[i].used = false;
+		} else {
+			tw.vods[i].tries = tries + 1;
+			tw.vods[i].next = os_gettime_ns() + (uint64_t)WAIT_S[tries + 1] * SEC_NS;
+		}
+		pthread_mutex_unlock(&tw.mtx);
+	}
+}
+
 static void *worker(void *arg)
 {
 	(void)arg;
@@ -646,6 +824,9 @@ static void *worker(void *arg)
 			job_reload(false);
 		else if (live || (jobs & JOB_LIVE))
 			job_live();
+		if (jobs & JOB_VOD_HINT)
+			ui_message(T_("Twitch.Vods.Reconectar"), true);
+		job_vods();
 	}
 	return NULL;
 }
@@ -710,6 +891,7 @@ void ql_twitch_disconnect(void)
 	pthread_mutex_lock(&tw.mtx);
 	snprintf(tw.revoke_token, sizeof(tw.revoke_token), "%s", tw.access);
 	tw.access[0] = tw.refresh[0] = tw.user_id[0] = tw.login[0] = 0;
+	tw.videos_scope = false;
 	pthread_mutex_unlock(&tw.mtx);
 	save_account();
 	memset(&last_info, 0, sizeof(last_info));
@@ -743,6 +925,36 @@ void ql_twitch_stream_changed(void)
 	/* al empezar o acabar el directo, actualizar "en directo" en unos segundos */
 	pthread_mutex_lock(&tw.mtx);
 	tw.next_live = os_gettime_ns() + 8 * 1000000000ULL;
+	pthread_mutex_unlock(&tw.mtx);
+}
+
+void ql_twitch_short_vods(bool on)
+{
+	pthread_mutex_lock(&tw.mtx);
+	bool hint = on && !tw.want_videos && tw.access[0] && !tw.videos_scope;
+	tw.want_videos = on;
+	pthread_mutex_unlock(&tw.mtx);
+	/* activada con una conexion antigua: hay que volver a conectar para dar el permiso */
+	if (hint)
+		add_job(JOB_VOD_HINT);
+}
+
+void ql_twitch_stream_ended(int64_t start, int64_t stop, int minutes)
+{
+	pthread_mutex_lock(&tw.mtx);
+	if (tw.want_videos && tw.access[0] && start > 0 && stop >= start && stop - start < (int64_t)minutes * 60) {
+		for (size_t i = 0; i < sizeof(tw.vods) / sizeof(tw.vods[0]); i++) {
+			if (tw.vods[i].used)
+				continue;
+			tw.vods[i].used = true;
+			tw.vods[i].start = start;
+			tw.vods[i].stop = stop;
+			tw.vods[i].minutes = minutes;
+			tw.vods[i].tries = 0;
+			tw.vods[i].next = os_gettime_ns() + 45 * SEC_NS;
+			break;
+		}
+	}
 	pthread_mutex_unlock(&tw.mtx);
 }
 

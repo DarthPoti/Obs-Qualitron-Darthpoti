@@ -22,6 +22,7 @@ Autor: **DarthPoti** · Versión: **2.0.0** · Licencia: GPL-3.0-or-later · **W
 - **Conexión con Twitch con un código** (como en una tele), sin contraseñas en OBS. Solo pide permiso para cambiar la información del directo.
 - **Kick** (pestaña propia): título, categoría y etiquetas. Inicias sesión en la página oficial de Kick en tu navegador.
 - **YouTube (beta)** (pestaña propia): título, categoría, miniatura y «Hecho para niños» del directo en curso o del próximo programado. Te conectas con un código en google.com/device. Mientras sea beta, solo pueden conectarse las cuentas de prueba que añada DarthPoti y la conexión dura 7 días (lo exige Google hasta verificar la app). Para tener acceso, escribe a jotoquemon@gmail.com con el email de la cuenta de Google de tu canal.
+- **Borrar directos guardados muy cortos (opcional, desactivado de serie)**: si un directo dura menos de los minutos que elijas, Qualitron borra de Twitch su vídeo guardado. Solo ese vídeo y nunca el de un directo en marcha. Pide el permiso `channel:manage:videos` solo si activas la opción.
 - Funciona **sin conectar la cuenta** si solo quieres el semáforo: escribe tu canal en «Ajustes del semáforo».
 - **Guía dentro de OBS** con imágenes y botones Atrás/Siguiente la primera vez y con las **novedades** tras cada actualización (Herramientas › CodePoti › Qualitron).
 - **Actualizaciones desde OBS:** avisa si hay versión nueva. En Windows la descarga, comprueba su huella SHA-256 y la instala; en Mac y Linux abre la página de descarga.
