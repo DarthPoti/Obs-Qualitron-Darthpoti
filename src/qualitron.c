@@ -60,6 +60,7 @@ static struct {
 	bool we_started; /* el proximo "directo iniciado" lo hemos pedido nosotros */
 	bool streaming;
 	bool manual;     /* comprobacion pedida con el boton */
+	bool final_stop; /* hemos parado el directo tras agotar los reinicios */
 
 	int light;
 	char title[256], detail[1024];
@@ -389,8 +390,11 @@ static void handle_red(const char *summary)
 		set_status(QL_LIGHT_RESTART, T_("Estado.Reinicio"), d.array, false, true);
 		kick();
 	} else if (q.cfg.auto_restart && q.streaming) {
+		/* reinicios agotados: no dejar el directo abierto sin calidades */
 		dstr_printf(&d, T_("Estado.Agotado.Detalle"), q.restarts_done);
-		set_status(QL_LIGHT_RED, T_("Estado.SoloOriginal"), d.array, true, false);
+		set_status(QL_LIGHT_RED, T_("Estado.Agotado"), d.array, false, false);
+		q.final_stop = true;
+		obs_queue_task(OBS_TASK_UI, ui_stop_stream, NULL, false);
 	} else {
 		dstr_printf(&d, "%s\n%s", summary, T_(q.streaming ? "Estado.SoloOriginal.Detalle" : "Estado.Consejo"));
 		set_status(QL_LIGHT_RED, T_("Estado.SoloOriginal"), d.array, q.streaming, false);
@@ -660,6 +664,7 @@ static void on_event(enum obs_frontend_event ev, void *data)
 	switch (ev) {
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED: {
 		q.streaming = true;
+		q.final_stop = false;
 		ql_twitch_stream_changed();
 		q.manual = false;
 		q.rechecks = 0;
@@ -686,6 +691,11 @@ static void on_event(enum obs_frontend_event ev, void *data)
 			set_status(QL_LIGHT_RESTART, T_("Estado.Pausa"), d.array, false, true);
 			dstr_free(&d);
 			kick();
+		} else if (q.final_stop) {
+			/* se deja a la vista el aviso de reinicios agotados */
+			q.final_stop = false;
+			cancel_all();
+			q.we_started = false;
 		} else {
 			cancel_all();
 			q.we_started = false;

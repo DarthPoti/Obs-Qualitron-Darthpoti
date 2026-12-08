@@ -5,6 +5,7 @@
 Versión estable.
 
 - Reinicio automático del directo en 1 segundo (antes 8) en cuanto se confirma que no hay calidades. Se puede seguir cancelando con «Cancelar reinicio».
+- Si se agotan los reinicios automáticos y sigue sin calidades, Qualitron para el directo (no lo deja abierto sin calidades) y avisa de que no se ha logrado iniciar con calidades y que lo pruebes de nuevo.
 - Incluye todo lo de las 1.0.1 y 1.0.2: comprobación casi inmediata con el reproductor de Twitch preparado desde que abres OBS, arreglos en Mac, avisos claros si algo bloquea la comprobación y registro paso a paso.
 
 ## 1.0.2 - 2026-12-07

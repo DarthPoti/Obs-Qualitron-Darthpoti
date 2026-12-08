@@ -17,7 +17,7 @@ Autor: **DarthPoti** · Versión: **2.0.0** · Licencia: GPL-3.0-or-later · **W
 
 - **Semáforo de calidades** en un panel de OBS: verde si hay calidades, rojo si solo está la original, ámbar mientras comprueba.
 - **Rápido:** empieza a mirar a los 2 segundos de iniciar la transmisión y repite cada segundo hasta que Twitch publica tu directo. La comprobación en sí tarda menos de 3 segundos.
-- **Reinicio del directo** con un botón o **automático** (al segundo de ver que no hay calidades, con el número máximo de intentos que elijas y un botón para cancelarlo).
+- **Reinicio del directo** con un botón o **automático** (al segundo de ver que no hay calidades, con el número máximo de intentos que elijas y un botón para cancelarlo). Si se agotan los intentos sin calidades, para el directo y te avisa..
 - **Información del directo** como en Twitch: título, categoría (con búsqueda mientras escribes), etiquetas, idioma, contenido de marca y clasificación del contenido. Muestra también si estás en directo, tus espectadores y el tiempo en directo.
 - **Conexión con Twitch con un código** (como en una tele), sin contraseñas en OBS. Solo pide permiso para cambiar la información del directo.
 - Funciona **sin conectar la cuenta** si solo quieres el semáforo: escribe tu canal en «Ajustes del semáforo».
