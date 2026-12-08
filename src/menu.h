@@ -9,3 +9,6 @@
  * long_key: texto con "Qualitron:" delante, para Herramientas si no se puede
  * crear el submenu. */
 void ql_menu_item(const char *short_key, const char *long_key, obs_frontend_cb cb, void *data);
+
+/* quita las entradas al cerrar OBS (OBS_FRONTEND_EVENT_EXIT) */
+void ql_menu_cleanup(void);

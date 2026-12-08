@@ -30,6 +30,7 @@
 #include "youtube.h"
 #include "plat.h"
 #include "ui-loader.h"
+#include "menu.h"
 #include "version.h"
 
 #define T_(s) obs_module_text(s)
@@ -751,6 +752,7 @@ static void on_event(enum obs_frontend_event ev, void *data)
 		}
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		ql_menu_cleanup();
 		cancel_all();
 		close_browser();
 		q.restarting = false;

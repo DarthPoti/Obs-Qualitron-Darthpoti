@@ -921,33 +921,16 @@ extern "C" void ql_dock_reveal(int abi)
 	}
 }
 
-/* ---------- Herramientas > CodePoti > Qualitron ---------- */
+/* ---------- Herramientas > CodePoti > Qualitron ----------
+ * Convencion comun de los plugins de DarthPoti (igual que Movetron y
+ * Clipatron): QMenu "CodePotiMenu" (titulo "CodePoti") hijo directo de
+ * "menuTools", al principio de Herramientas con un separador; dentro, un
+ * submenu por plugin con objectName "CodePoti.<Plugin>" en orden alfabetico.
+ * Al cerrar OBS cada plugin quita lo suyo (y CodePoti si queda vacio). */
 
 namespace {
-/* inserta el submenu en orden alfabetico entre los QMenu hermanos de "parent" */
-QMenu *find_or_make(QMenu *parent, const QString &object, const QString &title, bool sorted)
-{
-	if (QMenu *m = parent->findChild<QMenu *>(object, Qt::FindDirectChildrenOnly))
-		return m;
-	auto *m = new QMenu(title, parent);
-	m->setObjectName(object);
-	QAction *before = nullptr;
-	if (sorted) {
-		for (QAction *a : parent->actions()) {
-			QMenu *sub = a->menu();
-			if (sub && sub->objectName().startsWith(QStringLiteral("CodePoti_")) &&
-			    sub->title().compare(title, Qt::CaseInsensitive) > 0) {
-				before = a;
-				break;
-			}
-		}
-	}
-	if (before)
-		parent->insertMenu(before, m);
-	else
-		parent->addMenu(m);
-	return m;
-}
+QPointer<QMenu> g_plugin_menu;
+QList<QPointer<QAction>> g_actions;
 } // namespace
 
 extern "C" int ql_menu_add(int abi, void *main_window, const char *plugin, const char *label, void (*cb)(void *),
@@ -955,15 +938,59 @@ extern "C" int ql_menu_add(int abi, void *main_window, const char *plugin, const
 {
 	if (abi != QL_UI_ABI || !main_window || !plugin || !label || !cb)
 		return 0;
-	auto *main = static_cast<QWidget *>(main_window);
-	QMenu *tools = main->findChild<QMenu *>(QStringLiteral("menuTools"));
+	QWidget *mw = static_cast<QWidget *>(main_window);
+	QMenu *tools = mw->findChild<QMenu *>(QStringLiteral("menuTools"));
 	if (!tools)
 		return 0;
 	tools->setEnabled(true);
-	QMenu *codepoti = find_or_make(tools, QStringLiteral("CodePotiMenu"), QStringLiteral("CodePoti"), false);
+	QMenu *cp = tools->findChild<QMenu *>(QStringLiteral("CodePotiMenu"), Qt::FindDirectChildrenOnly);
+	if (!cp) {
+		cp = new QMenu(QStringLiteral("CodePoti"), tools);
+		cp->setObjectName(QStringLiteral("CodePotiMenu"));
+		QList<QAction *> acts = tools->actions();
+		if (acts.isEmpty()) {
+			tools->addMenu(cp);
+		} else {
+			tools->insertMenu(acts.first(), cp);
+			tools->insertSeparator(acts.first());
+		}
+	}
 	QString name = QString::fromUtf8(plugin);
-	QMenu *mine = find_or_make(codepoti, QStringLiteral("CodePoti_") + name, name, true);
-	QAction *act = mine->addAction(QString::fromUtf8(label));
+	QString obj = QStringLiteral("CodePoti.") + name;
+	QMenu *sub = cp->findChild<QMenu *>(obj, Qt::FindDirectChildrenOnly);
+	if (!sub) {
+		sub = new QMenu(name, cp);
+		sub->setObjectName(obj);
+		QAction *before = nullptr;
+		for (QAction *a : cp->actions()) {
+			if (a->menu() && a->menu()->title().compare(name, Qt::CaseInsensitive) > 0) {
+				before = a;
+				break;
+			}
+		}
+		if (before)
+			cp->insertMenu(before, sub);
+		else
+			cp->addMenu(sub);
+	}
+	g_plugin_menu = sub;
+	QAction *act = sub->addAction(QString::fromUtf8(label));
 	QObject::connect(act, &QAction::triggered, act, [cb, data]() { cb(data); });
+	g_actions.push_back(act);
 	return 1;
+}
+
+extern "C" void ql_menu_remove_all(int abi)
+{
+	if (abi != QL_UI_ABI)
+		return;
+	for (auto &a : g_actions)
+		delete a.data();
+	g_actions.clear();
+	if (g_plugin_menu) {
+		QMenu *cp = qobject_cast<QMenu *>(g_plugin_menu->parent());
+		delete g_plugin_menu.data();
+		if (cp && cp->actions().isEmpty())
+			delete cp;
+	}
 }
