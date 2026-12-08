@@ -4,8 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Panel de OBS con el semaforo de calidades arriba (rojo, ambar, verde) y,
- * debajo, la informacion del directo de Twitch: titulo, categoria,
- * etiquetas, idioma, contenido de marca y clasificacion. Sin Q_OBJECT (no
+ * debajo, la informacion del directo en pestanas: Twitch (titulo, categoria,
+ * etiquetas, idioma, contenido de marca y clasificacion), Kick (titulo,
+ * categoria, etiquetas) y YouTube (titulo, categoria, hecho para ninos). Sin Q_OBJECT (no
  * hace falta moc).
  */
 #include "ui-qt.h"
@@ -17,12 +18,18 @@
 #include <QCompleter>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
+#include <QPixmap>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHash>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMainWindow>
+#include <QMenu>
+#include <QAction>
 #include <QMessageBox>
 #include <QMetaObject>
 #include <QPainter>
@@ -31,6 +38,7 @@
 #include <QRadialGradient>
 #include <QScrollArea>
 #include <QSpinBox>
+#include <QTabBar>
 #include <QStringListModel>
 #include <QTimer>
 #include <QToolButton>
@@ -150,6 +158,493 @@ QLabel *section_title(const QString &t, QWidget *parent)
 	return l;
 }
 
+/* informacion del directo de una plataforma (Twitch, Kick o YouTube) */
+class PlatformBox : public QWidget {
+public:
+	PlatformBox(int plat, const ql_dock_callbacks &cb, QWidget *parent) : QWidget(parent), plat_(plat), cb_(cb)
+	{
+		twitch_ = plat == QL_PLAT_TWITCH;
+		kick_ = plat == QL_PLAT_KICK;
+		youtube_ = plat == QL_PLAT_YOUTUBE;
+		maxTitle_ = twitch_ ? 140 : youtube_ ? 100 : 0;
+
+		auto *root = new QVBoxLayout(this);
+		root->setContentsMargins(0, 4, 0, 0);
+		root->setSpacing(6);
+		buildOff(root);
+		buildWait(root);
+		buildOn(root);
+
+		uptime_ = new QTimer(this);
+		uptime_->setInterval(30000);
+		QObject::connect(uptime_, &QTimer::timeout, this, [this]() { showLive(); });
+		setAccount(QL_ACCOUNT_OFF, QString(), QString(), QString(), QString());
+	}
+
+	QString t(const char *key) const { return cb_.text ? u8(cb_.text(key)) : QString::fromUtf8(key); }
+
+	/* textos propios de cada plataforma: Panel.X (Twitch), Panel.Kick.X, Panel.YouTube.X */
+	QString tp(const char *key) const
+	{
+		QByteArray k("Panel.");
+		if (kick_)
+			k += "Kick.";
+		else if (youtube_)
+			k += "YouTube.";
+		k += key;
+		return t(k.constData());
+	}
+
+	void showPage(QWidget *page)
+	{
+		for (QWidget *w : {pageOff_, pageWait_, pageOn_})
+			w->setVisible(w == page);
+	}
+
+	void setAccount(int state, const QString &login, const QString &code, const QString &url, const QString &msg)
+	{
+		if (state == QL_ACCOUNT_ON) {
+			showPage(pageOn_);
+			who_->setText(t("Panel.ConectadoComo").arg(login));
+			setMessage(msg, false);
+		} else if (state == QL_ACCOUNT_WAITING) {
+			showPage(pageWait_);
+			code_->setText(code);
+			code_->setVisible(!code.isEmpty());
+			copy_->setVisible(!code.isEmpty());
+			url_ = url;
+			waitHelp_->setText(tp("Codigo.Ayuda"));
+		} else {
+			showPage(pageOff_);
+			connect_->setEnabled(state != QL_ACCOUNT_BUSY);
+			offMsg_->setText(msg);
+			offMsg_->setVisible(!msg.isEmpty());
+		}
+	}
+
+	void openUrl()
+	{
+		if (!url_.isEmpty())
+			QDesktopServices::openUrl(QUrl(url_));
+	}
+
+	void setInfo(const ql_stream_info &in)
+	{
+		title_edit_->setText(u8(in.title));
+		categoryName_ = u8(in.category);
+		categoryId_ = u8(in.category_id);
+		if (youtube_) {
+			int i = catCombo_->findData(categoryId_);
+			if (i < 0 && !categoryId_.isEmpty()) {
+				catCombo_->addItem(categoryName_, categoryId_);
+				i = catCombo_->count() - 1;
+			}
+			catCombo_->setCurrentIndex(i);
+			kids_->setChecked(in.kids != 0);
+		} else {
+			category_->setText(categoryName_);
+		}
+		if (tags_)
+			tags_->setText(u8(in.tags).split(QLatin1Char(','), Qt::SkipEmptyParts).join(QStringLiteral(", ")));
+		if (twitch_) {
+			int li = lang_->findData(u8(in.language));
+			if (li < 0 && in.language[0]) {
+				lang_->addItem(u8(in.language), u8(in.language));
+				li = lang_->count() - 1;
+			}
+			lang_->setCurrentIndex(li < 0 ? 0 : li);
+			branded_->setChecked(in.branded != 0);
+			QStringList on = u8(in.labels).split(QLatin1Char(','), Qt::SkipEmptyParts);
+			for (int i = 0; i < CCL_COUNT; i++)
+				ccl_[i]->setChecked(on.contains(QString::fromLatin1(CCL_IDS[i])));
+		}
+		noTarget_ = in.no_target != 0;
+		form_->setEnabled(!noTarget_);
+		save_->setEnabled(!noTarget_);
+		live_ = in.live != 0;
+		viewers_ = in.viewers;
+		started_ = QDateTime::fromString(u8(in.started_at), Qt::ISODate);
+		showLive();
+		if (live_)
+			uptime_->start();
+		else
+			uptime_->stop();
+		updateCounter();
+	}
+
+	void setCategories(const QString &query, const QString &names, const QString &ids)
+	{
+		QStringList n = names.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+		QStringList i = ids.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+		if (youtube_) {
+			/* lista fija de YouTube: se rellena el desplegable */
+			QString keep = catCombo_->currentData().toString();
+			catCombo_->clear();
+			for (int k = 0; k < n.size() && k < i.size(); k++)
+				catCombo_->addItem(n[k], i[k]);
+			if (keep.isEmpty())
+				keep = categoryId_;
+			int idx = catCombo_->findData(keep);
+			catCombo_->setCurrentIndex(idx);
+			return;
+		}
+		for (int k = 0; k < n.size() && k < i.size(); k++)
+			known_.insert(n[k].toLower(), qMakePair(n[k], i[k]));
+		if (query.trimmed().compare(category_->text().trimmed(), Qt::CaseInsensitive) != 0)
+			return; /* ha seguido escribiendo: llegara otra respuesta */
+		model_->setStringList(n);
+		if (category_->hasFocus() && !n.isEmpty())
+			completer_->complete();
+	}
+
+	void setMessage(const QString &m, bool error)
+	{
+		msg_->setText(m);
+		msg_->setVisible(!m.isEmpty());
+		msg_->setStyleSheet(error ? QStringLiteral("QLabel{color:#e5534b;}") : QStringLiteral("QLabel{color:#2ecc71;}"));
+		save_->setEnabled(!noTarget_);
+	}
+
+private:
+	QString buttonStyle() const
+	{
+		const char *bg = twitch_ ? "#6441a5" : kick_ ? "#53fc18" : "#e62117";
+		const char *fg = kick_ ? "#0b0e11" : "white";
+		const char *dis = twitch_ ? "#3b2a5c" : kick_ ? "#2c6b15" : "#7a1c17";
+		return QStringLiteral("QPushButton{background:%1;color:%2;font-weight:bold;padding:6px;border-radius:4px;}"
+				      "QPushButton:disabled{background:%3;color:#bbb;}")
+			.arg(QLatin1String(bg), QLatin1String(fg), QLatin1String(dis));
+	}
+
+	void buildOff(QVBoxLayout *root)
+	{
+		pageOff_ = new QWidget(this);
+		auto *off = new QVBoxLayout(pageOff_);
+		off->setContentsMargins(0, 0, 0, 0);
+		auto *help = new QLabel(tp("Conectar.Ayuda"), pageOff_);
+		help->setWordWrap(true);
+		help->setStyleSheet(QStringLiteral("QLabel{color:#9aa6b4;}"));
+		off->addWidget(help);
+		connect_ = new QPushButton(tp("Conectar"), pageOff_);
+		connect_->setStyleSheet(buttonStyle());
+		off->addWidget(connect_);
+		offMsg_ = new QLabel(pageOff_);
+		offMsg_->setWordWrap(true);
+		offMsg_->setStyleSheet(QStringLiteral("QLabel{color:#e5534b;}"));
+		off->addWidget(offMsg_);
+		root->addWidget(pageOff_);
+		QObject::connect(connect_, &QPushButton::clicked, this, [this]() {
+			if (cb_.account_connect)
+				cb_.account_connect(cb_.data, plat_);
+		});
+	}
+
+	void buildWait(QVBoxLayout *root)
+	{
+		pageWait_ = new QWidget(this);
+		auto *wait = new QVBoxLayout(pageWait_);
+		wait->setContentsMargins(0, 0, 0, 0);
+		waitHelp_ = new QLabel(pageWait_);
+		waitHelp_->setWordWrap(true);
+		wait->addWidget(waitHelp_);
+		code_ = new QLabel(pageWait_);
+		code_->setAlignment(Qt::AlignCenter);
+		code_->setMinimumHeight(56);
+		code_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+		code_->setStyleSheet(QStringLiteral(
+			"QLabel{font-family:monospace;font-size:24px;font-weight:bold;letter-spacing:4px;"
+			"color:#ffffff;background:#14191f;border:1px solid %1;border-radius:6px;padding:8px;}")
+					     .arg(QLatin1String(twitch_ ? "#6441a5" : "#e62117")));
+		wait->addWidget(code_);
+		auto *wrow = new QHBoxLayout();
+		auto *open = new QPushButton(tp("Abrir"), pageWait_);
+		copy_ = new QPushButton(t("Panel.CopiarCodigo"), pageWait_);
+		auto *wcancel = new QPushButton(t("Panel.CancelarConexion"), pageWait_);
+		wrow->addWidget(open);
+		wrow->addWidget(copy_);
+		wrow->addWidget(wcancel);
+		wait->addLayout(wrow);
+		root->addWidget(pageWait_);
+		QObject::connect(open, &QPushButton::clicked, this, [this]() { openUrl(); });
+		QObject::connect(copy_, &QPushButton::clicked, this,
+				 [this]() { QApplication::clipboard()->setText(code_->text()); });
+		QObject::connect(wcancel, &QPushButton::clicked, this, [this]() {
+			if (cb_.account_cancel)
+				cb_.account_cancel(cb_.data, plat_);
+		});
+	}
+
+	void buildOn(QVBoxLayout *root)
+	{
+		pageOn_ = new QWidget(this);
+		auto *on = new QVBoxLayout(pageOn_);
+		on->setContentsMargins(0, 0, 0, 0);
+		auto *head = new QHBoxLayout();
+		who_ = new QLabel(pageOn_);
+		who_->setStyleSheet(QStringLiteral("QLabel{color:#9aa6b4;}"));
+		auto *disc = new QToolButton(pageOn_);
+		disc->setText(t("Panel.Desconectar"));
+		disc->setAutoRaise(true);
+		head->addWidget(who_, 1);
+		head->addWidget(disc);
+		on->addLayout(head);
+		liveLabel_ = new QLabel(pageOn_);
+		liveLabel_->setWordWrap(true);
+		on->addWidget(liveLabel_);
+
+		form_ = new QWidget(pageOn_);
+		auto *fv = new QVBoxLayout(form_);
+		fv->setContentsMargins(0, 0, 0, 0);
+		auto *form = new QFormLayout();
+		form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+		form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+		title_edit_ = new QLineEdit(form_);
+		title_edit_->setMaxLength(maxTitle_ ? maxTitle_ : 255);
+		counter_ = new QLabel(form_);
+		counter_->setStyleSheet(QStringLiteral("QLabel{color:#6b7684;font-size:10px;}"));
+		counter_->setVisible(maxTitle_ > 0);
+		auto *trow = new QVBoxLayout();
+		trow->setSpacing(1);
+		trow->addWidget(title_edit_);
+		trow->addWidget(counter_, 0, Qt::AlignRight);
+		form->addRow(t("Panel.Titulo"), trow);
+
+		if (youtube_) {
+			catCombo_ = new QComboBox(form_);
+			form->addRow(t("Panel.Categoria"), catCombo_);
+		} else {
+			category_ = new QLineEdit(form_);
+			category_->setPlaceholderText(t("Panel.Categoria.Ayuda"));
+			model_ = new QStringListModel(this);
+			completer_ = new QCompleter(model_, this);
+			completer_->setCaseSensitivity(Qt::CaseInsensitive);
+			completer_->setFilterMode(Qt::MatchContains);
+			category_->setCompleter(completer_);
+			form->addRow(t("Panel.Categoria"), category_);
+		}
+
+		if (!youtube_) {
+			tags_ = new QLineEdit(form_);
+			tags_->setPlaceholderText(t("Panel.Etiquetas.Ayuda"));
+			form->addRow(t("Panel.Etiquetas"), tags_);
+		}
+
+		if (twitch_) {
+			lang_ = new QComboBox(form_);
+			for (const auto &l : LANGS)
+				lang_->addItem(QString::fromUtf8(l[1]), QString::fromLatin1(l[0]));
+			form->addRow(t("Panel.Idioma"), lang_);
+		}
+		if (youtube_) {
+			auto *th = new QHBoxLayout();
+			thumbPreview_ = new QLabel(form_);
+			thumbPreview_->setVisible(false);
+			auto *pick = new QPushButton(t("Panel.YouTube.Miniatura.Elegir"), form_);
+			pick->setToolTip(t("Panel.YouTube.Miniatura.Ayuda"));
+			th->addWidget(thumbPreview_);
+			th->addWidget(pick, 1);
+			form->addRow(t("Panel.YouTube.Miniatura"), th);
+			QObject::connect(pick, &QPushButton::clicked, this, [this]() { pickThumbnail(); });
+		}
+		fv->addLayout(form);
+
+		if (youtube_) {
+			kids_ = new QCheckBox(t("Panel.YouTube.Ninos"), form_);
+			kids_->setToolTip(t("Panel.YouTube.Ninos.Ayuda"));
+			fv->addWidget(kids_);
+		}
+
+		if (twitch_) {
+			branded_ = new QCheckBox(t("Panel.Marca"), form_);
+			fv->addWidget(branded_);
+			auto *cclToggle = new QToolButton(form_);
+			cclToggle->setText(t("Panel.Clasificacion"));
+			cclToggle->setCheckable(true);
+			cclToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+			cclToggle->setArrowType(Qt::RightArrow);
+			cclToggle->setAutoRaise(true);
+			fv->addWidget(cclToggle);
+			auto *cclBox = new QWidget(form_);
+			auto *ccl = new QVBoxLayout(cclBox);
+			ccl->setContentsMargins(14, 0, 0, 0);
+			for (int i = 0; i < CCL_COUNT; i++) {
+				QByteArray key = QByteArray("Panel.CCL.") + CCL_IDS[i];
+				ccl_[i] = new QCheckBox(t(key.constData()), cclBox);
+				ccl->addWidget(ccl_[i]);
+			}
+			cclBox->setVisible(false);
+			fv->addWidget(cclBox);
+			QObject::connect(cclToggle, &QToolButton::toggled, this, [cclToggle, cclBox](bool v) {
+				cclBox->setVisible(v);
+				cclToggle->setArrowType(v ? Qt::DownArrow : Qt::RightArrow);
+			});
+		}
+		on->addWidget(form_);
+
+		auto *brow = new QHBoxLayout();
+		save_ = new QPushButton(tp("Guardar"), pageOn_);
+		save_->setDefault(true);
+		save_->setStyleSheet(QStringLiteral("QPushButton{font-weight:bold;}"));
+		auto *reload = new QPushButton(t("Panel.Recargar"), pageOn_);
+		brow->addWidget(save_, 1);
+		brow->addWidget(reload);
+		on->addLayout(brow);
+		msg_ = new QLabel(pageOn_);
+		msg_->setWordWrap(true);
+		msg_->setVisible(false);
+		on->addWidget(msg_);
+		root->addWidget(pageOn_);
+
+		if (category_) {
+			search_ = new QTimer(this);
+			search_->setSingleShot(true);
+			search_->setInterval(300);
+			QObject::connect(search_, &QTimer::timeout, this, [this]() {
+				QString q = category_->text().trimmed();
+				if (q.size() >= 2 && cb_.category_search) {
+					QByteArray b = q.toUtf8();
+					cb_.category_search(cb_.data, plat_, b.constData());
+				}
+			});
+			QObject::connect(category_, &QLineEdit::textEdited, this,
+					 [this](const QString &) { search_->start(); });
+		}
+		QObject::connect(title_edit_, &QLineEdit::textChanged, this, [this](const QString &) { updateCounter(); });
+		QObject::connect(disc, &QToolButton::clicked, this, [this]() {
+			if (cb_.account_disconnect)
+				cb_.account_disconnect(cb_.data, plat_);
+		});
+		QObject::connect(reload, &QPushButton::clicked, this, [this]() {
+			setMessage(QString(), false);
+			if (cb_.info_reload)
+				cb_.info_reload(cb_.data, plat_);
+		});
+		QObject::connect(save_, &QPushButton::clicked, this, [this]() { save(); });
+		QObject::connect(title_edit_, &QLineEdit::returnPressed, this, [this]() { save(); });
+	}
+
+	void pickThumbnail()
+	{
+		QString f = QFileDialog::getOpenFileName(this, t("Panel.YouTube.Miniatura.Elegir"), QString(),
+							 t("Panel.YouTube.Miniatura.Filtro") +
+								 QStringLiteral(" (*.jpg *.jpeg *.png)"));
+		if (f.isEmpty())
+			return;
+		if (QFileInfo(f).size() > 2 * 1024 * 1024) {
+			setMessage(t("YouTube.Miniatura.Grande"), true);
+			return;
+		}
+		QPixmap px(f);
+		if (!px.isNull()) {
+			thumbPreview_->setPixmap(px.scaled(64, 36, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+			thumbPreview_->setVisible(true);
+		}
+		if (cb_.thumbnail_set) {
+			QByteArray b = f.toUtf8();
+			cb_.thumbnail_set(cb_.data, plat_, b.constData());
+		}
+	}
+
+	void updateCounter()
+	{
+		if (maxTitle_)
+			counter_->setText(QStringLiteral("%1/%2").arg(title_edit_->text().size()).arg(maxTitle_));
+	}
+
+	void showLive()
+	{
+		if (noTarget_) {
+			liveLabel_->setText(t("Panel.YouTube.SinDirecto"));
+			liveLabel_->setStyleSheet(QStringLiteral("QLabel{color:#f2b134;}"));
+			return;
+		}
+		if (!live_) {
+			liveLabel_->setText(youtube_ ? t("Panel.YouTube.Programado") : t("Panel.SinDirecto"));
+			liveLabel_->setStyleSheet(QStringLiteral("QLabel{color:#9aa6b4;}"));
+			return;
+		}
+		QString up;
+		if (started_.isValid()) {
+			qint64 secs = started_.secsTo(QDateTime::currentDateTimeUtc());
+			if (secs < 0)
+				secs = 0;
+			up = QStringLiteral("%1:%2").arg(secs / 3600).arg((secs / 60) % 60, 2, 10, QLatin1Char('0'));
+		}
+		liveLabel_->setText(t("Panel.EnDirecto").arg(viewers_).arg(up));
+		liveLabel_->setStyleSheet(QStringLiteral("QLabel{color:#e5534b;font-weight:bold;}"));
+	}
+
+	void save()
+	{
+		if (noTarget_)
+			return;
+		ql_stream_info in = {};
+		copy_to(in.title, sizeof(in.title), title_edit_->text().trimmed());
+		if (youtube_) {
+			copy_to(in.category, sizeof(in.category), catCombo_->currentText());
+			copy_to(in.category_id, sizeof(in.category_id), catCombo_->currentData().toString());
+			in.kids = kids_->isChecked() ? 1 : 0;
+		} else {
+			QString cat = category_->text().trimmed();
+			copy_to(in.category, sizeof(in.category), cat);
+			QString id;
+			if (cat.compare(categoryName_, Qt::CaseInsensitive) == 0)
+				id = categoryId_;
+			else if (known_.contains(cat.toLower()))
+				id = known_.value(cat.toLower()).second;
+			copy_to(in.category_id, sizeof(in.category_id), id);
+		}
+		if (tags_) {
+			QStringList tags;
+			for (QString tg : tags_->text().split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+				tg = tg.trimmed().remove(QLatin1Char('#'));
+				if (twitch_)
+					tg.remove(QLatin1Char(' '));
+				if (!tg.isEmpty())
+					tags << tg;
+			}
+			copy_to(in.tags, sizeof(in.tags), tags.join(QLatin1Char(',')));
+		}
+		if (twitch_) {
+			copy_to(in.language, sizeof(in.language), lang_->currentData().toString());
+			in.branded = branded_->isChecked() ? 1 : 0;
+			QStringList on;
+			for (int i = 0; i < CCL_COUNT; i++)
+				if (ccl_[i]->isChecked())
+					on << QString::fromLatin1(CCL_IDS[i]);
+			copy_to(in.labels, sizeof(in.labels), on.join(QLatin1Char(',')));
+		}
+		save_->setEnabled(false);
+		msg_->setText(t("Panel.Guardando"));
+		msg_->setStyleSheet(QStringLiteral("QLabel{color:#9aa6b4;}"));
+		msg_->setVisible(true);
+		if (cb_.info_save)
+			cb_.info_save(cb_.data, plat_, &in);
+	}
+
+	int plat_;
+	ql_dock_callbacks cb_;
+	bool twitch_ = false, kick_ = false, youtube_ = false;
+	int maxTitle_ = 140;
+	QString url_;
+	QWidget *pageOff_ = nullptr, *pageWait_ = nullptr, *pageOn_ = nullptr, *form_ = nullptr;
+	QPushButton *connect_ = nullptr, *copy_ = nullptr, *save_ = nullptr;
+	QLabel *offMsg_ = nullptr, *waitHelp_ = nullptr, *code_ = nullptr, *who_ = nullptr, *liveLabel_ = nullptr;
+	QLineEdit *title_edit_ = nullptr, *category_ = nullptr, *tags_ = nullptr;
+	QComboBox *catCombo_ = nullptr, *lang_ = nullptr;
+	QLabel *counter_ = nullptr, *msg_ = nullptr;
+	QCheckBox *branded_ = nullptr, *kids_ = nullptr, *ccl_[CCL_COUNT] = {};
+	QLabel *thumbPreview_ = nullptr;
+	QStringListModel *model_ = nullptr;
+	QCompleter *completer_ = nullptr;
+	QTimer *search_ = nullptr, *uptime_ = nullptr;
+	QHash<QString, QPair<QString, QString>> known_;
+	QString categoryName_, categoryId_;
+	bool live_ = false, noTarget_ = false;
+	int viewers_ = 0;
+	QDateTime started_;
+};
+
 class Dock : public QWidget {
 public:
 	Dock(const char *footer, const ql_dock_settings *s, const ql_dock_callbacks *cb)
@@ -180,17 +675,20 @@ public:
 		foot->setStyleSheet(QStringLiteral("QLabel{color:#6b7684;font-size:10px;}"));
 		root->addWidget(foot);
 
-		uptime_ = new QTimer(this);
-		uptime_->setInterval(30000);
-		QObject::connect(uptime_, &QTimer::timeout, this, [this]() { showLive(); });
-
 		setState(QL_LIGHT_OFF, t("Estado.Apagado"), t("Estado.Inicial.Detalle"), false, false);
-		setAccount(QL_ACCOUNT_OFF, QString(), QString(), QString(), QString());
 	}
 
 	QSize sizeHint() const override { return QSize(340, 600); }
 
 	QString t(const char *key) const { return cb_.text ? u8(cb_.text(key)) : QString::fromUtf8(key); }
+
+	PlatformBox *box(int plat) const { return plat >= 0 && plat < QL_PLAT_COUNT ? boxes_[plat] : nullptr; }
+
+	void selectTab(int plat)
+	{
+		for (int i = 0; i < QL_PLAT_COUNT; i++)
+			boxes_[i]->setVisible(i == plat);
+	}
 
 	/* ---------- semaforo ---------- */
 
@@ -208,91 +706,6 @@ public:
 			      : light == QL_LIGHT_OFF	? QString()
 							: QStringLiteral("#f2b134");
 		title_->setStyleSheet(col.isEmpty() ? QString() : QStringLiteral("QLabel{color:%1;}").arg(col));
-	}
-
-	/* ---------- cuenta ---------- */
-
-	/* la pila solo ocupa lo que mide la pagina visible */
-	void showPage(QWidget *page)
-	{
-		for (QWidget *w : {pageOff_, pageWait_, pageOn_})
-			w->setVisible(w == page);
-	}
-
-	void setAccount(int state, const QString &login, const QString &code, const QString &url, const QString &msg)
-	{
-		if (state == QL_ACCOUNT_ON) {
-			showPage(pageOn_);
-			who_->setText(t("Panel.ConectadoComo").arg(login));
-			setMessage(msg, false);
-		} else if (state == QL_ACCOUNT_WAITING) {
-			showPage(pageWait_);
-			code_->setText(code);
-			url_ = url;
-			waitHelp_->setText(t("Panel.Codigo.Ayuda"));
-		} else {
-			showPage(pageOff_);
-			connect_->setEnabled(state != QL_ACCOUNT_BUSY);
-			offMsg_->setText(msg);
-			offMsg_->setVisible(!msg.isEmpty());
-		}
-	}
-
-	void openActivation()
-	{
-		if (!url_.isEmpty())
-			QDesktopServices::openUrl(QUrl(url_));
-	}
-
-	/* ---------- informacion del directo ---------- */
-
-	void setInfo(const ql_stream_info &in)
-	{
-		title_edit_->setText(u8(in.title));
-		category_->setText(u8(in.category));
-		categoryName_ = u8(in.category);
-		categoryId_ = u8(in.category_id);
-		tags_->setText(u8(in.tags).split(QLatin1Char(','), Qt::SkipEmptyParts).join(QStringLiteral(", ")));
-		int li = lang_->findData(u8(in.language));
-		if (li < 0 && in.language[0]) {
-			lang_->addItem(u8(in.language), u8(in.language));
-			li = lang_->count() - 1;
-		}
-		lang_->setCurrentIndex(li < 0 ? 0 : li);
-		branded_->setChecked(in.branded != 0);
-		QStringList on = u8(in.labels).split(QLatin1Char(','), Qt::SkipEmptyParts);
-		for (int i = 0; i < CCL_COUNT; i++)
-			ccl_[i]->setChecked(on.contains(QString::fromLatin1(CCL_IDS[i])));
-		live_ = in.live != 0;
-		viewers_ = in.viewers;
-		started_ = QDateTime::fromString(u8(in.started_at), Qt::ISODate);
-		showLive();
-		if (live_)
-			uptime_->start();
-		else
-			uptime_->stop();
-		updateCounter();
-	}
-
-	void setCategories(const QString &query, const QString &names, const QString &ids)
-	{
-		QStringList n = names.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-		QStringList i = ids.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-		for (int k = 0; k < n.size() && k < i.size(); k++)
-			known_.insert(n[k].toLower(), qMakePair(n[k], i[k]));
-		if (query.trimmed().compare(category_->text().trimmed(), Qt::CaseInsensitive) != 0)
-			return; /* ha seguido escribiendo: llegara otra respuesta */
-		model_->setStringList(n);
-		if (category_->hasFocus() && !n.isEmpty())
-			completer_->complete();
-	}
-
-	void setMessage(const QString &m, bool error)
-	{
-		msg_->setText(m);
-		msg_->setVisible(!m.isEmpty());
-		msg_->setStyleSheet(error ? QStringLiteral("QLabel{color:#e5534b;}") : QStringLiteral("QLabel{color:#2ecc71;}"));
-		save_->setEnabled(true);
 	}
 
 private:
@@ -355,175 +768,20 @@ private:
 		root->addWidget(line);
 		root->addWidget(section_title(t("Panel.Info"), parent));
 
-		stack_ = new QVBoxLayout();
-		stack_->setContentsMargins(0, 0, 0, 0);
-		root->addLayout(stack_);
-
-		/* sin conectar */
-		pageOff_ = new QWidget(parent);
-		auto *off = new QVBoxLayout(pageOff_);
-		off->setContentsMargins(0, 0, 0, 0);
-		auto *help = new QLabel(t("Panel.Conectar.Ayuda"), pageOff_);
-		help->setWordWrap(true);
-		help->setStyleSheet(QStringLiteral("QLabel{color:#9aa6b4;}"));
-		off->addWidget(help);
-		connect_ = new QPushButton(t("Panel.Conectar"), pageOff_);
-		connect_->setStyleSheet(QStringLiteral(
-			"QPushButton{background:#6441a5;color:white;font-weight:bold;padding:6px;border-radius:4px;}"
-			"QPushButton:disabled{background:#3b2a5c;color:#bbb;}"));
-		off->addWidget(connect_);
-		offMsg_ = new QLabel(pageOff_);
-		offMsg_->setWordWrap(true);
-		offMsg_->setStyleSheet(QStringLiteral("QLabel{color:#e5534b;}"));
-		off->addWidget(offMsg_);
-		stack_->addWidget(pageOff_);
-		QObject::connect(connect_, &QPushButton::clicked, this, [this]() {
-			if (cb_.twitch_connect)
-				cb_.twitch_connect(cb_.data);
-		});
-
-		/* esperando el codigo */
-		pageWait_ = new QWidget(parent);
-		auto *wait = new QVBoxLayout(pageWait_);
-		wait->setContentsMargins(0, 0, 0, 0);
-		waitHelp_ = new QLabel(pageWait_);
-		waitHelp_->setWordWrap(true);
-		wait->addWidget(waitHelp_);
-		code_ = new QLabel(pageWait_);
-		code_->setAlignment(Qt::AlignCenter);
-		code_->setMinimumHeight(56);
-		code_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-		code_->setStyleSheet(QStringLiteral(
-			"QLabel{font-family:monospace;font-size:24px;font-weight:bold;letter-spacing:4px;"
-			"color:#ffffff;background:#14191f;border:1px solid #6441a5;border-radius:6px;padding:8px;}"));
-		wait->addWidget(code_);
-		auto *wrow = new QHBoxLayout();
-		auto *open = new QPushButton(t("Panel.AbrirTwitch"), pageWait_);
-		auto *copy = new QPushButton(t("Panel.CopiarCodigo"), pageWait_);
-		auto *wcancel = new QPushButton(t("Panel.CancelarConexion"), pageWait_);
-		wrow->addWidget(open);
-		wrow->addWidget(copy);
-		wrow->addWidget(wcancel);
-		wait->addLayout(wrow);
-		stack_->addWidget(pageWait_);
-		QObject::connect(open, &QPushButton::clicked, this, [this]() { openActivation(); });
-		QObject::connect(copy, &QPushButton::clicked, this,
-				 [this]() { QApplication::clipboard()->setText(code_->text()); });
-		QObject::connect(wcancel, &QPushButton::clicked, this, [this]() {
-			if (cb_.twitch_cancel)
-				cb_.twitch_cancel(cb_.data);
-		});
-
-		/* conectada: formulario */
-		pageOn_ = new QWidget(parent);
-		auto *on = new QVBoxLayout(pageOn_);
-		on->setContentsMargins(0, 0, 0, 0);
-		auto *head = new QHBoxLayout();
-		who_ = new QLabel(pageOn_);
-		who_->setStyleSheet(QStringLiteral("QLabel{color:#9aa6b4;}"));
-		auto *disc = new QToolButton(pageOn_);
-		disc->setText(t("Panel.Desconectar"));
-		disc->setAutoRaise(true);
-		head->addWidget(who_, 1);
-		head->addWidget(disc);
-		on->addLayout(head);
-		liveLabel_ = new QLabel(pageOn_);
-		on->addWidget(liveLabel_);
-
-		auto *form = new QFormLayout();
-		form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-		form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-		title_edit_ = new QLineEdit(pageOn_);
-		title_edit_->setMaxLength(140);
-		counter_ = new QLabel(pageOn_);
-		counter_->setStyleSheet(QStringLiteral("QLabel{color:#6b7684;font-size:10px;}"));
-		auto *trow = new QVBoxLayout();
-		trow->setSpacing(1);
-		trow->addWidget(title_edit_);
-		trow->addWidget(counter_, 0, Qt::AlignRight);
-		form->addRow(t("Panel.Titulo"), trow);
-
-		category_ = new QLineEdit(pageOn_);
-		category_->setPlaceholderText(t("Panel.Categoria.Ayuda"));
-		model_ = new QStringListModel(this);
-		completer_ = new QCompleter(model_, this);
-		completer_->setCaseSensitivity(Qt::CaseInsensitive);
-		completer_->setFilterMode(Qt::MatchContains);
-		category_->setCompleter(completer_);
-		form->addRow(t("Panel.Categoria"), category_);
-
-		tags_ = new QLineEdit(pageOn_);
-		tags_->setPlaceholderText(t("Panel.Etiquetas.Ayuda"));
-		form->addRow(t("Panel.Etiquetas"), tags_);
-
-		lang_ = new QComboBox(pageOn_);
-		for (const auto &l : LANGS)
-			lang_->addItem(QString::fromUtf8(l[1]), QString::fromLatin1(l[0]));
-		form->addRow(t("Panel.Idioma"), lang_);
-		on->addLayout(form);
-
-		branded_ = new QCheckBox(t("Panel.Marca"), pageOn_);
-		on->addWidget(branded_);
-
-		auto *cclToggle = new QToolButton(pageOn_);
-		cclToggle->setText(t("Panel.Clasificacion"));
-		cclToggle->setCheckable(true);
-		cclToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-		cclToggle->setArrowType(Qt::RightArrow);
-		cclToggle->setAutoRaise(true);
-		on->addWidget(cclToggle);
-		auto *cclBox = new QWidget(pageOn_);
-		auto *ccl = new QVBoxLayout(cclBox);
-		ccl->setContentsMargins(14, 0, 0, 0);
-		for (int i = 0; i < CCL_COUNT; i++) {
-			QByteArray key = QByteArray("Panel.CCL.") + CCL_IDS[i];
-			ccl_[i] = new QCheckBox(t(key.constData()), cclBox);
-			ccl->addWidget(ccl_[i]);
+		tabs_ = new QTabBar(parent);
+		tabs_->setExpanding(true);
+		tabs_->setDrawBase(true);
+		tabs_->addTab(QStringLiteral("Twitch"));
+		tabs_->addTab(QStringLiteral("Kick"));
+		tabs_->addTab(QStringLiteral("YouTube"));
+		tabs_->setTabToolTip(QL_PLAT_YOUTUBE, t("Panel.YouTube.Beta"));
+		root->addWidget(tabs_);
+		for (int i = 0; i < QL_PLAT_COUNT; i++) {
+			boxes_[i] = new PlatformBox(i, cb_, parent);
+			root->addWidget(boxes_[i]);
 		}
-		cclBox->setVisible(false);
-		on->addWidget(cclBox);
-		QObject::connect(cclToggle, &QToolButton::toggled, this, [cclToggle, cclBox](bool v) {
-			cclBox->setVisible(v);
-			cclToggle->setArrowType(v ? Qt::DownArrow : Qt::RightArrow);
-		});
-
-		auto *brow = new QHBoxLayout();
-		save_ = new QPushButton(t("Panel.Guardar"), pageOn_);
-		save_->setDefault(true);
-		save_->setStyleSheet(QStringLiteral("QPushButton{font-weight:bold;}"));
-		auto *reload = new QPushButton(t("Panel.Recargar"), pageOn_);
-		brow->addWidget(save_, 1);
-		brow->addWidget(reload);
-		on->addLayout(brow);
-		msg_ = new QLabel(pageOn_);
-		msg_->setWordWrap(true);
-		msg_->setVisible(false);
-		on->addWidget(msg_);
-		stack_->addWidget(pageOn_);
-
-		search_ = new QTimer(this);
-		search_->setSingleShot(true);
-		search_->setInterval(300);
-		QObject::connect(search_, &QTimer::timeout, this, [this]() {
-			QString q = category_->text().trimmed();
-			if (q.size() >= 2 && cb_.category_search) {
-				QByteArray b = q.toUtf8();
-				cb_.category_search(cb_.data, b.constData());
-			}
-		});
-		QObject::connect(category_, &QLineEdit::textEdited, this, [this](const QString &) { search_->start(); });
-		QObject::connect(title_edit_, &QLineEdit::textChanged, this, [this](const QString &) { updateCounter(); });
-		QObject::connect(disc, &QToolButton::clicked, this, [this]() {
-			if (cb_.twitch_disconnect)
-				cb_.twitch_disconnect(cb_.data);
-		});
-		QObject::connect(reload, &QPushButton::clicked, this, [this]() {
-			setMessage(QString(), false);
-			if (cb_.info_reload)
-				cb_.info_reload(cb_.data);
-		});
-		QObject::connect(save_, &QPushButton::clicked, this, [this]() { save(); });
-		QObject::connect(title_edit_, &QLineEdit::returnPressed, this, [this]() { save(); });
+		selectTab(QL_PLAT_TWITCH);
+		QObject::connect(tabs_, &QTabBar::currentChanged, this, [this](int i) { selectTab(i); });
 	}
 
 	void buildSettings(QVBoxLayout *root, QWidget *parent, const ql_dock_settings *s)
@@ -563,6 +821,17 @@ private:
 		wait_->setSuffix(t("Panel.Segundos"));
 		wait_->setValue(s->wait_seconds);
 		form->addRow(t("Panel.Espera"), wait_);
+		vod_ = new QCheckBox(t("Panel.Vods"), box);
+		vod_->setChecked(s->vod_delete != 0);
+		vod_->setToolTip(t("Panel.Vods.Ayuda"));
+		form->addRow(vod_);
+		vodMin_ = new QSpinBox(box);
+		vodMin_->setRange(1, 600);
+		vodMin_->setSuffix(t("Panel.Minutos"));
+		vodMin_->setValue(s->vod_minutes > 0 ? s->vod_minutes : 5);
+		vodMin_->setEnabled(vod_->isChecked());
+		vodMin_->setToolTip(t("Panel.Vods.Ayuda"));
+		form->addRow(t("Panel.Vods.Minutos"), vodMin_);
 		box->setVisible(false);
 		root->addWidget(box);
 
@@ -574,60 +843,9 @@ private:
 		QObject::connect(auto_, &QCheckBox::toggled, this, [this](bool) { saveSettings(); });
 		QObject::connect(max_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) { saveSettings(); });
 		QObject::connect(wait_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) { saveSettings(); });
-	}
-
-	void updateCounter() { counter_->setText(QStringLiteral("%1/140").arg(title_edit_->text().size())); }
-
-	void showLive()
-	{
-		if (!live_) {
-			liveLabel_->setText(t("Panel.SinDirecto"));
-			liveLabel_->setStyleSheet(QStringLiteral("QLabel{color:#9aa6b4;}"));
-			return;
-		}
-		QString up;
-		if (started_.isValid()) {
-			qint64 secs = started_.secsTo(QDateTime::currentDateTimeUtc());
-			if (secs < 0)
-				secs = 0;
-			up = QStringLiteral("%1:%2").arg(secs / 3600).arg((secs / 60) % 60, 2, 10, QLatin1Char('0'));
-		}
-		liveLabel_->setText(t("Panel.EnDirecto").arg(viewers_).arg(up));
-		liveLabel_->setStyleSheet(QStringLiteral("QLabel{color:#e5534b;font-weight:bold;}"));
-	}
-
-	void save()
-	{
-		ql_stream_info in = {};
-		copy_to(in.title, sizeof(in.title), title_edit_->text().trimmed());
-		QString cat = category_->text().trimmed();
-		copy_to(in.category, sizeof(in.category), cat);
-		QString id;
-		if (cat.compare(categoryName_, Qt::CaseInsensitive) == 0)
-			id = categoryId_;
-		else if (known_.contains(cat.toLower()))
-			id = known_.value(cat.toLower()).second;
-		copy_to(in.category_id, sizeof(in.category_id), id);
-		QStringList tags;
-		for (QString tg : tags_->text().split(QLatin1Char(','), Qt::SkipEmptyParts)) {
-			tg = tg.trimmed().remove(QLatin1Char(' ')).remove(QLatin1Char('#'));
-			if (!tg.isEmpty())
-				tags << tg;
-		}
-		copy_to(in.tags, sizeof(in.tags), tags.join(QLatin1Char(',')));
-		copy_to(in.language, sizeof(in.language), lang_->currentData().toString());
-		in.branded = branded_->isChecked() ? 1 : 0;
-		QStringList on;
-		for (int i = 0; i < CCL_COUNT; i++)
-			if (ccl_[i]->isChecked())
-				on << QString::fromLatin1(CCL_IDS[i]);
-		copy_to(in.labels, sizeof(in.labels), on.join(QLatin1Char(',')));
-		save_->setEnabled(false);
-		msg_->setText(t("Panel.Guardando"));
-		msg_->setStyleSheet(QStringLiteral("QLabel{color:#9aa6b4;}"));
-		msg_->setVisible(true);
-		if (cb_.info_save)
-			cb_.info_save(cb_.data, &in);
+		QObject::connect(vod_, &QCheckBox::toggled, this, [this](bool) { saveSettings(); });
+		QObject::connect(vodMin_, QOverload<int>::of(&QSpinBox::valueChanged), this,
+				 [this](int) { saveSettings(); });
 	}
 
 	void saveSettings()
@@ -637,7 +855,10 @@ private:
 		s.auto_restart = auto_->isChecked() ? 1 : 0;
 		s.max_restarts = max_->value();
 		s.wait_seconds = wait_->value();
+		s.vod_delete = vod_->isChecked() ? 1 : 0;
+		s.vod_minutes = vodMin_->value();
 		max_->setEnabled(auto_->isChecked());
+		vodMin_->setEnabled(vod_->isChecked());
 		if (cb_.settings_changed)
 			cb_.settings_changed(cb_.data, &s);
 	}
@@ -647,30 +868,13 @@ private:
 	Lights *lights_;
 	QLabel *title_, *detail_;
 	QPushButton *check_, *restart_, *cancel_;
-	/* cuenta */
-	QString url_;
-	QVBoxLayout *stack_;
-	QWidget *pageOff_, *pageWait_, *pageOn_;
-	QPushButton *connect_;
-	QLabel *offMsg_, *waitHelp_, *code_, *who_, *liveLabel_;
-	/* formulario */
-	QLineEdit *title_edit_, *category_, *tags_;
-	QLabel *counter_, *msg_;
-	QComboBox *lang_;
-	QCheckBox *branded_, *ccl_[CCL_COUNT];
-	QPushButton *save_;
-	QStringListModel *model_;
-	QCompleter *completer_;
-	QTimer *search_, *uptime_;
-	QHash<QString, QPair<QString, QString>> known_;
-	QString categoryName_, categoryId_;
-	bool live_ = false;
-	int viewers_ = 0;
-	QDateTime started_;
+	/* informacion del directo */
+	QTabBar *tabs_;
+	PlatformBox *boxes_[QL_PLAT_COUNT];
 	/* ajustes del semaforo */
 	QLineEdit *channel_;
-	QCheckBox *auto_;
-	QSpinBox *max_, *wait_;
+	QCheckBox *auto_, *vod_;
+	QSpinBox *max_, *wait_, *vodMin_;
 };
 
 QPointer<Dock> g_dock;
@@ -706,52 +910,56 @@ extern "C" void ql_dock_update(int abi, int light, const char *title, const char
 	});
 }
 
-extern "C" void ql_dock_set_account(int abi, int state, const char *login, const char *code, const char *url,
-				    const char *message)
+extern "C" void ql_dock_set_account(int abi, int plat, int state, const char *login, const char *code,
+				    const char *url, const char *message)
 {
 	if (abi != QL_UI_ABI)
 		return;
 	QString l = u8(login), c = u8(code), u = u8(url), m = u8(message);
 	on_ui([=]() {
-		if (!g_dock)
+		PlatformBox *b = g_dock ? g_dock->box(plat) : nullptr;
+		if (!b)
 			return;
-		g_dock->setAccount(state, l, c, u, m);
+		b->setAccount(state, l, c, u, m);
 		if (state == QL_ACCOUNT_WAITING)
-			g_dock->openActivation();
+			b->openUrl();
 	});
 }
 
-extern "C" void ql_dock_set_info(int abi, const struct ql_stream_info *info)
+extern "C" void ql_dock_set_info(int abi, int plat, const struct ql_stream_info *info)
 {
 	if (abi != QL_UI_ABI || !info)
 		return;
 	ql_stream_info copy = *info;
 	on_ui([=]() {
-		if (g_dock)
-			g_dock->setInfo(copy);
+		PlatformBox *b = g_dock ? g_dock->box(plat) : nullptr;
+		if (b)
+			b->setInfo(copy);
 	});
 }
 
-extern "C" void ql_dock_set_categories(int abi, const char *query, const char *names, const char *ids)
+extern "C" void ql_dock_set_categories(int abi, int plat, const char *query, const char *names, const char *ids)
 {
 	if (abi != QL_UI_ABI)
 		return;
 	QString q = u8(query), n = u8(names), i = u8(ids);
 	on_ui([=]() {
-		if (g_dock)
-			g_dock->setCategories(q, n, i);
+		PlatformBox *b = g_dock ? g_dock->box(plat) : nullptr;
+		if (b)
+			b->setCategories(q, n, i);
 	});
 }
 
-extern "C" void ql_dock_set_message(int abi, const char *message, int error)
+extern "C" void ql_dock_set_message(int abi, int plat, const char *message, int error)
 {
 	if (abi != QL_UI_ABI)
 		return;
 	QString m = u8(message);
 	bool e = error != 0;
 	on_ui([=]() {
-		if (g_dock)
-			g_dock->setMessage(m, e);
+		PlatformBox *b = g_dock ? g_dock->box(plat) : nullptr;
+		if (b)
+			b->setMessage(m, e);
 	});
 }
 
@@ -764,5 +972,79 @@ extern "C" void ql_dock_reveal(int abi)
 	if (dock) {
 		dock->show();
 		dock->raise();
+	}
+}
+
+/* ---------- Herramientas > CodePoti > Qualitron ----------
+ * Convencion comun de los plugins de DarthPoti (igual que Movetron y
+ * Clipatron): QMenu "CodePotiMenu" (titulo "CodePoti") hijo directo de
+ * "menuTools", al principio de Herramientas con un separador; dentro, un
+ * submenu por plugin con objectName "CodePoti.<Plugin>" en orden alfabetico.
+ * Al cerrar OBS cada plugin quita lo suyo (y CodePoti si queda vacio). */
+
+namespace {
+QPointer<QMenu> g_plugin_menu;
+QList<QPointer<QAction>> g_actions;
+} // namespace
+
+extern "C" int ql_menu_add(int abi, void *main_window, const char *plugin, const char *label, void (*cb)(void *),
+			   void *data)
+{
+	if (abi != QL_UI_ABI || !main_window || !plugin || !label || !cb)
+		return 0;
+	QWidget *mw = static_cast<QWidget *>(main_window);
+	QMenu *tools = mw->findChild<QMenu *>(QStringLiteral("menuTools"));
+	if (!tools)
+		return 0;
+	tools->setEnabled(true);
+	QMenu *cp = tools->findChild<QMenu *>(QStringLiteral("CodePotiMenu"), Qt::FindDirectChildrenOnly);
+	if (!cp) {
+		cp = new QMenu(QStringLiteral("CodePoti"), tools);
+		cp->setObjectName(QStringLiteral("CodePotiMenu"));
+		QList<QAction *> acts = tools->actions();
+		if (acts.isEmpty()) {
+			tools->addMenu(cp);
+		} else {
+			tools->insertMenu(acts.first(), cp);
+			tools->insertSeparator(acts.first());
+		}
+	}
+	QString name = QString::fromUtf8(plugin);
+	QString obj = QStringLiteral("CodePoti.") + name;
+	QMenu *sub = cp->findChild<QMenu *>(obj, Qt::FindDirectChildrenOnly);
+	if (!sub) {
+		sub = new QMenu(name, cp);
+		sub->setObjectName(obj);
+		QAction *before = nullptr;
+		for (QAction *a : cp->actions()) {
+			if (a->menu() && a->menu()->title().compare(name, Qt::CaseInsensitive) > 0) {
+				before = a;
+				break;
+			}
+		}
+		if (before)
+			cp->insertMenu(before, sub);
+		else
+			cp->addMenu(sub);
+	}
+	g_plugin_menu = sub;
+	QAction *act = sub->addAction(QString::fromUtf8(label));
+	QObject::connect(act, &QAction::triggered, act, [cb, data]() { cb(data); });
+	g_actions.push_back(act);
+	return 1;
+}
+
+extern "C" void ql_menu_remove_all(int abi)
+{
+	if (abi != QL_UI_ABI)
+		return;
+	for (auto &a : g_actions)
+		delete a.data();
+	g_actions.clear();
+	if (g_plugin_menu) {
+		QMenu *cp = qobject_cast<QMenu *>(g_plugin_menu->parent());
+		delete g_plugin_menu.data();
+		if (cp && cp->actions().isEmpty())
+			delete cp;
 	}
 }

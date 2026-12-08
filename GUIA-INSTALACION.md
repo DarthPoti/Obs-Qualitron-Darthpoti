@@ -51,7 +51,7 @@ Se instala en `~/.config/obs-studio/plugins/qualitron`. Para OBS instalado con F
 
 ## Primer uso
 
-La primera vez que abras OBS aparecerá el panel de Qualitron y una guía de 7 pasos. Puedes volver a verla en Herramientas › Qualitron: guía de uso.
+La primera vez que abras OBS aparecerá el panel de Qualitron y una guía de 8 pasos. Puedes volver a verla en Herramientas › CodePoti › Qualitron: guía de uso.
 
 1. Pulsa **Conectar con Twitch** y autoriza con el código (o escribe tu canal en «Ajustes del semáforo» si solo quieres el semáforo).
 2. Inicia la transmisión: el semáforo se pone verde si hay calidades o rojo si solo está la original.

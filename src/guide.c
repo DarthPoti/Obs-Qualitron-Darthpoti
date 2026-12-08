@@ -21,10 +21,11 @@
 #include "guide.h"
 #include "guide-qt.h"
 #include "ui-loader.h"
+#include "menu.h"
 #include "version.h"
 #include "qualitron.h"
 
-#define GUIDE_STEPS 7
+#define GUIDE_STEPS 8
 
 static volatile bool guide_open = false;
 
@@ -171,6 +172,12 @@ static char *guide_image(const char *name)
 	dstr_printf(&rel, "guia/%s/%s.png", loc && strncmp(loc, "es", 2) == 0 ? "es" : "en", name);
 	char *path = obs_module_file(rel.array);
 	dstr_free(&rel);
+	/* en Windows obs_module_file puede dar una ruta relativa: mejor absoluta */
+	char *abs = path ? os_get_abs_path_ptr(path) : NULL;
+	if (abs) {
+		bfree(path);
+		return abs;
+	}
 	return path;
 }
 
@@ -306,9 +313,9 @@ static void on_event(enum obs_frontend_event ev, void *data)
 
 void qualitron_guide_init(void)
 {
-	obs_frontend_add_tools_menu_item(obs_module_text("Menu.Guia"), menu_guide, NULL);
-	obs_frontend_add_tools_menu_item(obs_module_text("Menu.Novedades"), menu_news, NULL);
-	obs_frontend_add_tools_menu_item(obs_module_text("Menu.Panel"), menu_dock, NULL);
+	ql_menu_item("Menu.Corto.Guia", "Menu.Guia", menu_guide, NULL);
+	ql_menu_item("Menu.Corto.Novedades", "Menu.Novedades", menu_news, NULL);
+	ql_menu_item("Menu.Corto.Panel", "Menu.Panel", menu_dock, NULL);
 	obs_frontend_add_event_callback(on_event, NULL);
 }
 

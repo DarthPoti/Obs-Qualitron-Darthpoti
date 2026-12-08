@@ -19,18 +19,20 @@ T = {
    s2='Paneles › Qualitron', s2b=['Verde: hay calidades', 'Ámbar: comprobando', 'Rojo: solo la original'],
    s3='twitch.tv/activate', s3b='Escribe el código y pulsa «Autorizar»',
    s4=['Título', 'Categoría', 'Etiquetas', 'Idioma', 'Clasificación'], s4b='Guardar en Twitch',
-   s5a='Iniciar transmisión', s5b='Twitch publica tu directo', s5c='Semáforo', s5t='< 3 s',
-   s6a='Reiniciar directo', s6b='o en automático, con 8 s para cancelar',
-   s7='¡LISTO!', s7b='Herramientas › Qualitron: guía de uso',
-   news='NOVEDADES', n=['Comprobación al instante', 'Arreglado en Mac', 'Avisa si algo bloquea']),
+   s5a='Iniciar transmisión', s5b='Twitch publica tu directo', s5c='Semáforo', s5t='en segundos',
+   s5k=['Título · Categoría · Etiquetas', 'Título · Categoría · Para niños'], s5kb='YouTube en beta',
+   s6a='Reiniciar directo', s6b='o en automático, al segundo',
+   s7='¡LISTO!', s7b='Herramientas › CodePoti › Qualitron',
+   news='NOVEDADES', n=['Kick y YouTube', 'Reinicio en 1 segundo', 'Para si no hay calidades']),
  'en': dict(tag="Twitch quality options traffic light\n+ stream information", b=['Free', 'Win · Mac · Linux', 'Official Twitch API'],
    s2='Docks › Qualitron', s2b=['Green: quality options', 'Amber: checking', 'Red: source only'],
    s3='twitch.tv/activate', s3b='Type the code and press “Authorize”',
    s4=['Title', 'Category', 'Tags', 'Language', 'Classification'], s4b='Save to Twitch',
-   s5a='Start streaming', s5b='Twitch publishes your stream', s5c='Traffic light', s5t='< 3 s',
-   s6a='Restart stream', s6b='or automatically, with 8 s to cancel',
-   s7='ALL SET!', s7b='Tools › Qualitron: user guide',
-   news="WHAT'S NEW", n=['Instant check', 'Fixed on Mac', 'Warns if blocked']),
+   s5a='Start streaming', s5b='Twitch publishes your stream', s5c='Traffic light', s5t='in seconds',
+   s5k=['Title · Category · Tags', 'Title · Category · Made for kids'], s5kb='YouTube in beta',
+   s6a='Restart stream', s6b='or automatically, in one second',
+   s7='ALL SET!', s7b='Tools › CodePoti › Qualitron',
+   news="WHAT'S NEW", n=['Kick and YouTube', 'Restart in 1 second', 'Stops if no qualities']),
 }
 
 def font(p, s): return ImageFont.truetype(p, s)
@@ -115,8 +117,8 @@ def gen(lang):
 
     # 3 conectar
     im = base(); d = ImageDraw.Draw(im)
-    p1 = panel(lang, '1-desconectado', (0, 270, 680, 520), 200)
-    p2 = panel(lang, '2-codigo', (0, 330, 680, 640), 230)
+    p1 = panel(lang, '1-desconectado', (0, 270, 680, 560), 200)
+    p2 = panel(lang, '2-codigo', (0, 300, 680, 700), 250)
     paste_card(im, p1, 50, 60); paste_card(im, p2, 620, 60)
     arrow(d, 50 + p1.width + 25, 170, 600)
     d.text((620, 330), t['s3'], font=font(MONO, 34), fill=BLUE)
@@ -125,38 +127,49 @@ def gen(lang):
 
     # 4 informacion
     im = base(); d = ImageDraw.Draw(im)
-    p = panel(lang, '3-conectado', (0, 270, 680, 850), 470); paste_card(im, p, 560, 25)
+    p = panel(lang, '3-conectado', (0, 270, 680, 960), 470); paste_card(im, p, 560, 25)
     for i, txt in enumerate(t['s4']):
         d.ellipse([60, 78 + i * 70, 84, 102 + i * 70], fill=BLUE)
         d.text((104, 72 + i * 70), txt, font=font(SANS, 30), fill=LIGHT)
     pill(d, 60, 430, '✓ ' + t['s4b'], GREEN, 24)
     im.save(os.path.join(out, 'paso-4.png'))
 
-    # 5 empieza el directo
+    # 5 kick y youtube
+    im = base(); d = ImageDraw.Draw(im)
+    pk = panel(lang, '8-kick-conectado', (0, 270, 680, 680), 330)
+    py = panel(lang, '11-youtube-conectado', (0, 270, 680, 700), 330)
+    paste_card(im, pk, 40, 40); paste_card(im, py, 600, 40)
+    for i, (name, col, x) in enumerate([('KICK', '#53fc18', 40), ('YOUTUBE', '#e62117', 600)]):
+        d.text((x, 400), name, font=font(OSW, 40), fill=col)
+        d.text((x, 455), t['s5k'][i], font=font(SANS, 22), fill=LIGHT)
+    pill(d, 860, 405, t['s5kb'], AMBER, 18)
+    im.save(os.path.join(out, 'paso-5.png'))
+
+    # 6 empieza el directo
     im = base(); d = ImageDraw.Draw(im)
     pill(d, 50, 120, '▶ ' + t['s5a'], RED, 24)
     arrow(d, 50, 230, 380); d.text((60, 250), t['s5b'], font=font(SANS, 22), fill=GREY)
     lights(d, 420, 190, 1, 1.0); arrow(d, 650, 226, 760)
     lights(d, 790, 190, 2, 1.0)
-    d.text((440, 300), t['s5t'], font=font(OSW, 90), fill=GREEN)
+    d.text((420, 310), t['s5t'], font=font(OSW, 64), fill=GREEN)
     d.text((800, 300), t['s5c'], font=font(SANS, 26), fill=LIGHT)
-    im.save(os.path.join(out, 'paso-5.png'))
+    im.save(os.path.join(out, 'paso-6.png'))
 
-    # 6 si sale en rojo
+    # 7 si sale en rojo
     im = base(); d = ImageDraw.Draw(im)
     lights(d, 60, 80, 0, 1.3)
     pill(d, 60, 230, '↻ ' + t['s6a'], RED, 28)
     d.text((60, 320), t['s6b'], font=font(SANS, 26), fill=LIGHT)
     lights(d, 640, 160, 2, 1.3)
     arrow(d, 400, 205, 610, GREEN)
-    im.save(os.path.join(out, 'paso-6.png'))
+    im.save(os.path.join(out, 'paso-7.png'))
 
-    # 7 listo
+    # 8 listo
     im = base(); d = ImageDraw.Draw(im)
     ic = icon.resize((260, 260), Image.LANCZOS); im.paste(ic, (120, 130), ic)
     d.text((440, 150), t['s7'], font=font(OSW, 130), fill=GREEN)
     d.text((446, 330), t['s7b'], font=font(MONO, 28), fill=GREY)
-    im.save(os.path.join(out, 'paso-7.png'))
+    im.save(os.path.join(out, 'paso-8.png'))
 
     # novedades
     im = base(); d = ImageDraw.Draw(im)

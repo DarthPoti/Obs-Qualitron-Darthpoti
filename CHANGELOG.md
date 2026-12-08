@@ -1,5 +1,17 @@
 # Historial de cambios de Qualitron by DarthPoti
 
+## 2.0.0 - 2026-12-08
+
+Versión estable.
+
+- **Nuevo: Kick y YouTube.** El panel «Información del directo» tiene pestañas Twitch, Kick y YouTube. En Kick cambias el título, la categoría y las etiquetas (inicio de sesión en la página oficial de Kick). En YouTube (beta) cambias el título, la categoría, la miniatura y «Hecho para niños» del directo en curso o del próximo programado (conexión con un código en google.com/device; mientras sea beta solo pueden entrar cuentas de prueba: pide acceso en jotoquemon@gmail.com).
+- **Nuevo (opcional): borrar los directos guardados muy cortos.** En «Ajustes del semáforo» puedes activar que Qualitron borre de Twitch el vídeo guardado de un directo que haya durado menos de los minutos que elijas (5 de serie). Viene desactivado. Solo borra el vídeo de ese directo y nunca el de un directo en marcha. Twitch pide un permiso más: hay que volver a conectar la cuenta una vez.
+- Menú más ordenado: todo lo de Qualitron está ahora en **Herramientas › CodePoti › Qualitron** (submenú común a los plugins de DarthPoti).
+- Desconectar una cuenta ya no puede dejar OBS esperando si la conexión a internet va lenta.
+- Reinicio automático del directo en 1 segundo (antes 8) en cuanto se confirma que no hay calidades. Se puede seguir cancelando con «Cancelar reinicio».
+- Si se agotan los reinicios automáticos y sigue sin calidades, Qualitron para el directo (no lo deja abierto sin calidades) y avisa de que no se ha logrado iniciar con calidades y que lo pruebes de nuevo.
+- Incluye todo lo de las 1.0.1 y 1.0.2: comprobación casi inmediata con el reproductor de Twitch preparado desde que abres OBS, arreglos en Mac, avisos claros si algo bloquea la comprobación y registro paso a paso.
+
 ## 1.0.2 - 2026-12-07
 
 - Comprobación casi inmediata: el reproductor de Twitch se deja preparado en oculto (sin reproducir) desde que abres OBS, y al empezar el directo solo tiene que volver a mirar tu canal (menos de 1 segundo en pruebas).

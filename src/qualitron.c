@@ -12,6 +12,7 @@
  * Twitch no tiene ninguna API publica para saber esto; el reproductor para
  * webs (https://dev.twitch.tv/docs/embed/) si lo dice con getQualities().
  */
+#include <time.h>
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <util/config-file.h>
@@ -26,7 +27,11 @@
 #include "qualities.h"
 #include "server.h"
 #include "twitch.h"
+#include "kick.h"
+#include "youtube.h"
+#include "plat.h"
 #include "ui-loader.h"
+#include "menu.h"
 #include "version.h"
 
 #define T_(s) obs_module_text(s)
@@ -36,7 +41,7 @@
 #define PAGE_WAIT_S 10      /* lo que puede tardar en abrirse la pagina del comprobador */
 #define CHECK_LIMIT_S 60    /* lo maximo que se espera al reproductor (en algunos Mac tarda 25 s en arrancar) */
 #define RECHECK_S 15         /* segunda mirada antes de dar el rojo */
-#define RESTART_COUNTDOWN_S 8 /* tiempo para cancelar el reinicio automatico */
+#define RESTART_COUNTDOWN_S 1 /* reinicio automatico casi inmediato (pedido para la 2.0) */
 #define RESTART_PAUSE_S 5    /* pausa entre parar y volver a empezar */
 
 static struct {
@@ -59,7 +64,9 @@ static struct {
 	bool restarting; /* hemos parado el directo y toca volver a empezarlo */
 	bool we_started; /* el proximo "directo iniciado" lo hemos pedido nosotros */
 	bool streaming;
+	int64_t stream_start; /* hora unix a la que empezo el directo en OBS */
 	bool manual;     /* comprobacion pedida con el boton */
+	bool final_stop; /* hemos parado el directo tras agotar los reinicios */
 
 	int light;
 	char title[256], detail[1024];
@@ -135,6 +142,8 @@ static void load_settings(void)
 	obs_data_set_default_bool(d, "reiniciar_auto", false);
 	obs_data_set_default_int(d, "reinicios_max", 3);
 	obs_data_set_default_int(d, "espera_segundos", 2);
+	obs_data_set_default_bool(d, "borrar_directos_cortos", false);
+	obs_data_set_default_int(d, "borrar_directos_minutos", 5);
 	snprintf(q.cfg.channel, sizeof(q.cfg.channel), "%s", obs_data_get_string(d, "canal"));
 	q.cfg.auto_restart = obs_data_get_bool(d, "reiniciar_auto");
 	q.cfg.max_restarts = (int)obs_data_get_int(d, "reinicios_max");
@@ -143,6 +152,10 @@ static void load_settings(void)
 		q.cfg.max_restarts = 3;
 	if (q.cfg.wait_seconds < 0 || q.cfg.wait_seconds > 300)
 		q.cfg.wait_seconds = 2;
+	q.cfg.vod_delete = obs_data_get_bool(d, "borrar_directos_cortos");
+	q.cfg.vod_minutes = (int)obs_data_get_int(d, "borrar_directos_minutos");
+	if (q.cfg.vod_minutes < 1 || q.cfg.vod_minutes > 600)
+		q.cfg.vod_minutes = 5;
 	obs_data_release(d);
 	bfree(path);
 }
@@ -158,6 +171,8 @@ static void save_settings(void)
 		obs_data_set_bool(d, "reiniciar_auto", q.cfg.auto_restart != 0);
 		obs_data_set_int(d, "reinicios_max", q.cfg.max_restarts);
 		obs_data_set_int(d, "espera_segundos", q.cfg.wait_seconds);
+		obs_data_set_bool(d, "borrar_directos_cortos", q.cfg.vod_delete != 0);
+		obs_data_set_int(d, "borrar_directos_minutos", q.cfg.vod_minutes);
 		obs_data_save_json_safe(d, path, "tmp", "bak");
 		obs_data_release(d);
 	}
@@ -385,13 +400,15 @@ static void handle_red(const char *summary)
 	if (q.cfg.auto_restart && q.streaming && q.restarts_done < q.cfg.max_restarts) {
 		q.restarts_done++;
 		q.stop_at = os_gettime_ns() + RESTART_COUNTDOWN_S * SEC;
-		dstr_printf(&d, T_("Estado.Reinicio.Detalle"), RESTART_COUNTDOWN_S, q.restarts_done,
-			    q.cfg.max_restarts);
+		dstr_printf(&d, T_("Estado.Reinicio.Detalle"), q.restarts_done, q.cfg.max_restarts);
 		set_status(QL_LIGHT_RESTART, T_("Estado.Reinicio"), d.array, false, true);
 		kick();
 	} else if (q.cfg.auto_restart && q.streaming) {
+		/* reinicios agotados: no dejar el directo abierto sin calidades */
 		dstr_printf(&d, T_("Estado.Agotado.Detalle"), q.restarts_done);
-		set_status(QL_LIGHT_RED, T_("Estado.SoloOriginal"), d.array, true, false);
+		set_status(QL_LIGHT_RED, T_("Estado.Agotado"), d.array, false, false);
+		q.final_stop = true;
+		obs_queue_task(OBS_TASK_UI, ui_stop_stream, NULL, false);
 	} else {
 		dstr_printf(&d, "%s\n%s", summary, T_(q.streaming ? "Estado.SoloOriginal.Detalle" : "Estado.Consejo"));
 		set_status(QL_LIGHT_RED, T_("Estado.SoloOriginal"), d.array, q.streaming, false);
@@ -612,44 +629,85 @@ static void cb_settings(void *data, const struct ql_dock_settings *s)
 	pthread_mutex_lock(&q.mtx);
 	q.cfg = *s;
 	q.cfg.channel[sizeof(q.cfg.channel) - 1] = 0;
+	if (q.cfg.vod_minutes < 1 || q.cfg.vod_minutes > 600)
+		q.cfg.vod_minutes = 5;
 	save_settings();
+	bool vods = q.cfg.vod_delete != 0;
 	pthread_mutex_unlock(&q.mtx);
+	ql_twitch_short_vods(vods);
 }
 
-static void cb_tw_connect(void *data)
+static struct ql_plat *other(int plat)
 {
-	(void)data;
-	ql_twitch_connect();
+	return plat == QL_PLAT_KICK ? ql_kick() : plat == QL_PLAT_YOUTUBE ? ql_youtube() : NULL;
 }
 
-static void cb_tw_cancel(void *data)
+static void cb_acc_connect(void *data, int plat)
 {
 	(void)data;
-	ql_twitch_cancel();
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_connect();
+	else if (other(plat))
+		ql_plat_connect(other(plat));
 }
 
-static void cb_tw_disconnect(void *data)
+static void cb_acc_cancel(void *data, int plat)
 {
 	(void)data;
-	ql_twitch_disconnect();
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_cancel();
+	else if (other(plat))
+		ql_plat_cancel(other(plat));
 }
 
-static void cb_tw_reload(void *data)
+static void cb_acc_disconnect(void *data, int plat)
 {
 	(void)data;
-	ql_twitch_reload();
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_disconnect();
+	else if (other(plat))
+		ql_plat_disconnect(other(plat));
 }
 
-static void cb_tw_save(void *data, const struct ql_stream_info *info)
+static void cb_info_reload(void *data, int plat)
 {
 	(void)data;
-	ql_twitch_save(info);
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_reload();
+	else if (other(plat))
+		ql_plat_add_job(other(plat), PJOB_RELOAD);
 }
 
-static void cb_tw_search(void *data, const char *query)
+static void cb_info_save(void *data, int plat, const struct ql_stream_info *info)
 {
 	(void)data;
-	ql_twitch_search(query);
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_save(info);
+	else if (other(plat))
+		ql_plat_save(other(plat), info);
+}
+
+static void cb_info_search(void *data, int plat, const char *query)
+{
+	(void)data;
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_search(query);
+	else if (other(plat))
+		ql_plat_search(other(plat), query);
+}
+
+static void cb_thumbnail(void *data, int plat, const char *path)
+{
+	(void)data;
+	if (plat == QL_PLAT_YOUTUBE)
+		ql_plat_thumbnail(ql_youtube(), path);
+}
+
+static void streams_changed(void)
+{
+	ql_twitch_stream_changed();
+	ql_plat_stream_changed(ql_kick());
+	ql_plat_stream_changed(ql_youtube());
 }
 
 /* ---------- eventos de OBS ---------- */
@@ -661,7 +719,9 @@ static void on_event(enum obs_frontend_event ev, void *data)
 	switch (ev) {
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED: {
 		q.streaming = true;
-		ql_twitch_stream_changed();
+		q.stream_start = (int64_t)time(NULL);
+		q.final_stop = false;
+		streams_changed();
 		q.manual = false;
 		q.rechecks = 0;
 		if (q.we_started)
@@ -678,7 +738,10 @@ static void on_event(enum obs_frontend_event ev, void *data)
 	}
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 		q.streaming = false;
-		ql_twitch_stream_changed();
+		streams_changed();
+		if (q.cfg.vod_delete && q.stream_start)
+			ql_twitch_stream_ended(q.stream_start, (int64_t)time(NULL), q.cfg.vod_minutes);
+		q.stream_start = 0;
 		if (q.restarting) {
 			q.restarting = false;
 			q.start_at = os_gettime_ns() + RESTART_PAUSE_S * SEC;
@@ -687,6 +750,11 @@ static void on_event(enum obs_frontend_event ev, void *data)
 			set_status(QL_LIGHT_RESTART, T_("Estado.Pausa"), d.array, false, true);
 			dstr_free(&d);
 			kick();
+		} else if (q.final_stop) {
+			/* se deja a la vista el aviso de reinicios agotados */
+			q.final_stop = false;
+			cancel_all();
+			q.we_started = false;
 		} else {
 			cancel_all();
 			q.we_started = false;
@@ -709,6 +777,7 @@ static void on_event(enum obs_frontend_event ev, void *data)
 		}
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		ql_menu_cleanup();
 		cancel_all();
 		close_browser();
 		q.restarting = false;
@@ -736,12 +805,13 @@ static void add_dock(void)
 		.restart_now = cb_restart_now,
 		.cancel_restart = cb_cancel,
 		.settings_changed = cb_settings,
-		.twitch_connect = cb_tw_connect,
-		.twitch_cancel = cb_tw_cancel,
-		.twitch_disconnect = cb_tw_disconnect,
-		.info_reload = cb_tw_reload,
-		.info_save = cb_tw_save,
-		.category_search = cb_tw_search,
+		.account_connect = cb_acc_connect,
+		.account_cancel = cb_acc_cancel,
+		.account_disconnect = cb_acc_disconnect,
+		.info_reload = cb_info_reload,
+		.info_save = cb_info_save,
+		.category_search = cb_info_search,
+		.thumbnail_set = cb_thumbnail,
 	};
 	void *w = ui->dock_create(QL_UI_ABI, footer.array, &q.cfg, &cb);
 	dstr_free(&footer);
@@ -776,6 +846,9 @@ void qualitron_init(void)
 	add_dock();
 	obs_add_main_render_callback(draw_browser, NULL);
 	ql_twitch_init();
+	ql_twitch_short_vods(q.cfg.vod_delete != 0);
+	ql_kick_init();
+	ql_youtube_init();
 	q.stop = false;
 	os_event_init(&q.wake, OS_EVENT_TYPE_AUTO);
 	q.thread_ok = pthread_create(&q.thread, NULL, timer_thread, NULL) == 0;
@@ -792,6 +865,8 @@ void qualitron_shutdown(void)
 	q.thread_ok = false;
 	ql_server_stop();
 	ql_twitch_shutdown();
+	ql_kick_shutdown();
+	ql_youtube_shutdown();
 	obs_remove_main_render_callback(draw_browser, NULL);
 	set_draw_source(NULL);
 	if (draw_tex) {

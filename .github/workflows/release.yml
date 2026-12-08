@@ -60,6 +60,9 @@ jobs:
           name: ui-windows
           path: deps/ui
       - name: Compilar e instalador
+        env:
+          KICK_CLIENT_SECRET: ${{ secrets.KICK_CLIENT_SECRET }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
         run: OBS_LIBOBS=deps/obs-studio/libobs UI_DLL=deps/ui/qualitron-ui.dll scripts/build-windows.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -79,6 +82,9 @@ jobs:
       - name: Herramientas
         run: sudo apt-get update && sudo apt-get install -y libobs-dev libcurl4-openssl-dev qt6-base-dev pkg-config xvfb libgl1-mesa-dri
       - name: Compilar
+        env:
+          KICK_CLIENT_SECRET: ${{ secrets.KICK_CLIENT_SECRET }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
         run: scripts/build-linux.sh
       - name: Comprobar que el plugin enlaza bien
         run: |
@@ -106,6 +112,9 @@ jobs:
           curl -fsSL -o qt6.tar.xz "https://github.com/obsproject/obs-deps/releases/download/$QT_DEPS/macos-deps-qt6-$QT_DEPS-universal.tar.xz"
           mkdir -p deps/qt6 && tar -xf qt6.tar.xz -C deps/qt6
       - name: Compilar
+        env:
+          KICK_CLIENT_SECRET: ${{ secrets.KICK_CLIENT_SECRET }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
         run: OBS_SRC=deps/obs-studio QT_DIR=deps/qt6 scripts/build-macos.sh
       - uses: actions/upload-artifact@v4
         with:
