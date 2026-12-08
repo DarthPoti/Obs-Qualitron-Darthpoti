@@ -4,6 +4,7 @@
 
 Versión estable.
 
+- **Nuevo: Kick y YouTube.** El panel «Información del directo» tiene pestañas Twitch, Kick y YouTube. En Kick cambias el título, la categoría y las etiquetas (inicio de sesión en la página oficial de Kick). En YouTube (beta) cambias el título, la categoría y «Hecho para niños» del directo en curso o del próximo programado (conexión con un código en google.com/device; mientras sea beta solo pueden entrar cuentas de prueba).
 - Reinicio automático del directo en 1 segundo (antes 8) en cuanto se confirma que no hay calidades. Se puede seguir cancelando con «Cancelar reinicio».
 - Si se agotan los reinicios automáticos y sigue sin calidades, Qualitron para el directo (no lo deja abierto sin calidades) y avisa de que no se ha logrado iniciar con calidades y que lo pruebes de nuevo.
 - Incluye todo lo de las 1.0.1 y 1.0.2: comprobación casi inmediata con el reproductor de Twitch preparado desde que abres OBS, arreglos en Mac, avisos claros si algo bloquea la comprobación y registro paso a paso.

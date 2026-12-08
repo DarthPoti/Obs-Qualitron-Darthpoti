@@ -27,10 +27,11 @@ else
   echo "AVISO: sin Qt6 (qt6-base-dev); no habra panel y la guia usara las ventanas del sistema"
   QTDEF="-DQL_NO_QT"
 fi
+"$ROOT/scripts/gen-secretos.sh" "$OUT/gen"
 for f in "$ROOT"/src/*.c; do
   gcc -fPIC -O2 -std=gnu11 -Wall -Wno-unused-parameter $QTDEF \
     -DQUALITRON_VERSION="\"$VERSION\"" -DQUALITRON_UPDATER_POSIX \
-    -I"$OBS_INC" -c "$f" -o "$OUT/obj/$(basename "${f%.c}").o"
+    -I"$OBS_INC" -I"$OUT/gen" -c "$f" -o "$OUT/obj/$(basename "${f%.c}").o"
 done
 g++ -shared "$OUT"/obj/*.o -o "$PKG/qualitron/bin/64bit/qualitron.so" \
   -lobs -lobs-frontend-api $QTLIBS -lcurl -lm -lpthread

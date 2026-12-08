@@ -36,10 +36,11 @@ else
   echo "AVISO: sin QT_DIR; no habra panel y la guia usara las ventanas del sistema"
   QTDEF="-DQL_NO_QT"
 fi
+"$ROOT/scripts/gen-secretos.sh" "$OUT/gen"
 for f in "$ROOT"/src/*.c; do
   clang $ARCH -O2 -std=gnu11 -Wall -Wno-unused-parameter -Wno-missing-braces $QTDEF \
     -DQUALITRON_VERSION="\"$VERSION\"" -DQUALITRON_UPDATER_POSIX \
-    -I"$OUT/shim" -I"$OBS_SRC/libobs" -I"$OBS_SRC/UI/obs-frontend-api" \
+    -I"$OUT/shim" -I"$OUT/gen" -I"$OBS_SRC/libobs" -I"$OBS_SRC/UI/obs-frontend-api" \
     -c "$f" -o "$OUT/obj/$(basename "${f%.c}").o"
 done
 clang++ $ARCH "$OUT"/obj/*.o -bundle -undefined dynamic_lookup -lcurl \

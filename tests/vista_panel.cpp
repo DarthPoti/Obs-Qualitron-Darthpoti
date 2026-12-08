@@ -10,6 +10,7 @@
 #include <QWidget>
 #include <QPixmap>
 #include <QTimer>
+#include <QTabBar>
 #include <cstring>
 
 static QHash<QByteArray, QByteArray> texts;
@@ -54,7 +55,7 @@ int main(int argc, char **argv)
 	s.wait_seconds = 2;
 	ql_dock_callbacks cb = {};
 	cb.text = text;
-	QWidget *w = (QWidget *)ql_dock_create(QL_UI_ABI, "Qualitron 1.0.0 by DarthPoti", &s, &cb);
+	QWidget *w = (QWidget *)ql_dock_create(QL_UI_ABI, "Qualitron 2.0.0 by DarthPoti", &s, &cb);
 	w->resize(340, 640);
 	w->show();
 	QString out = argv[2];
@@ -64,13 +65,13 @@ int main(int argc, char **argv)
 		w->grab().save(out + name + ".png");
 	};
 	ql_dock_update(QL_UI_ABI, QL_LIGHT_GREEN, text("Estado.Verde"), "1080p60 (original) · 720p60 · 480p · 360p · 160p", 0, 0);
-	ql_dock_set_account(QL_UI_ABI, QL_ACCOUNT_OFF, "", "", "", "");
+	ql_dock_set_account(QL_UI_ABI, QL_PLAT_TWITCH, QL_ACCOUNT_OFF, "", "", "", "");
 	shot("1-desconectado");
 	ql_dock_update(QL_UI_ABI, QL_LIGHT_RED, text("Estado.SoloOriginal"), "1080p60 (original)\nTus espectadores no pueden bajar la calidad. Pulsa «Reiniciar directo» o activa el reinicio automático en Ajustes.", 1, 0);
-	ql_dock_set_account(QL_UI_ABI, QL_ACCOUNT_WAITING, "", "ABCD-EFGH", "", "");
+	ql_dock_set_account(QL_UI_ABI, QL_PLAT_TWITCH, QL_ACCOUNT_WAITING, "", "ABCD-EFGH", "", "");
 	shot("2-codigo");
 	ql_dock_update(QL_UI_ABI, QL_LIGHT_RESTART, text("Estado.Reinicio"), "Reinicio el directo en un segundo (intento 1 de 3). Pulsa «Cancelar reinicio» si no quieres.", 0, 1);
-	ql_dock_set_account(QL_UI_ABI, QL_ACCOUNT_ON, "darthpoti", "", "", "");
+	ql_dock_set_account(QL_UI_ABI, QL_PLAT_TWITCH, QL_ACCOUNT_ON, "darthpoti", "", "", "");
 	ql_stream_info in = {};
 	strcpy(in.title, "Charlando con la comunidad | !discord !redes");
 	strcpy(in.category, "Just Chatting");
@@ -80,11 +81,48 @@ int main(int argc, char **argv)
 	in.live = 1;
 	in.viewers = 37;
 	strcpy(in.started_at, "2026-12-07T09:00:00Z");
-	ql_dock_set_info(QL_UI_ABI, &in);
+	ql_dock_set_info(QL_UI_ABI, QL_PLAT_TWITCH, &in);
 	shot("3-conectado");
 	ql_dock_update(QL_UI_ABI, QL_LIGHT_GREEN, text("Estado.Verde"), "1080p60 (original) · 720p60 · 480p · 360p · 160p", 0, 0);
 	shot("4-verde-conectado");
 	ql_dock_update(QL_UI_ABI, QL_LIGHT_CHECKING, text("Estado.Comprobando"), "", 0, 0);
 	shot("5-comprobando");
+
+	/* Kick y YouTube */
+	QTabBar *tabs = w->findChild<QTabBar *>();
+	ql_dock_update(QL_UI_ABI, QL_LIGHT_GREEN, text("Estado.Verde"), "1080p60 (original) · 720p60 · 480p · 360p · 160p", 0, 0);
+	tabs->setCurrentIndex(QL_PLAT_KICK);
+	ql_dock_set_account(QL_UI_ABI, QL_PLAT_KICK, QL_ACCOUNT_OFF, "", "", "", "");
+	shot("6-kick-desconectado");
+	ql_dock_set_account(QL_UI_ABI, QL_PLAT_KICK, QL_ACCOUNT_WAITING, "", "", "", "");
+	shot("7-kick-navegador");
+	ql_dock_set_account(QL_UI_ABI, QL_PLAT_KICK, QL_ACCOUNT_ON, "darthpoti", "", "", "");
+	ql_stream_info k = {};
+	strcpy(k.title, "Charlando con la comunidad | !discord !redes");
+	strcpy(k.category, "Just Chatting");
+	strcpy(k.category_id, "15");
+	strcpy(k.tags, "Español,Charla");
+	ql_dock_set_info(QL_UI_ABI, QL_PLAT_KICK, &k);
+	shot("8-kick-conectado");
+	tabs->setCurrentIndex(QL_PLAT_YOUTUBE);
+	ql_dock_set_account(QL_UI_ABI, QL_PLAT_YOUTUBE, QL_ACCOUNT_OFF, "", "", "", "");
+	shot("9-youtube-desconectado");
+	ql_dock_set_account(QL_UI_ABI, QL_PLAT_YOUTUBE, QL_ACCOUNT_WAITING, "", "QNB-TQJ-KXM", "", "");
+	shot("10-youtube-codigo");
+	ql_dock_set_account(QL_UI_ABI, QL_PLAT_YOUTUBE, QL_ACCOUNT_ON, "DarthPoti", "", "", "");
+	ql_dock_set_categories(QL_UI_ABI, QL_PLAT_YOUTUBE, "", "Cine y animación\nMúsica\nVideojuegos\nGente y blogs\nEntretenimiento\nCiencia y tecnología\n", "1\n10\n20\n22\n24\n28\n");
+	ql_stream_info y = {};
+	strcpy(y.title, "Charlando con la comunidad | !discord !redes");
+	strcpy(y.category_id, "22");
+	strcpy(y.category, "Gente y blogs");
+	y.live = 1;
+	y.viewers = 12;
+	strcpy(y.started_at, "2026-12-07T09:00:00Z");
+	ql_dock_set_info(QL_UI_ABI, QL_PLAT_YOUTUBE, &y);
+	shot("11-youtube-conectado");
+	ql_stream_info none = {};
+	none.no_target = 1;
+	ql_dock_set_info(QL_UI_ABI, QL_PLAT_YOUTUBE, &none);
+	shot("12-youtube-sin-directo");
 	return 0;
 }

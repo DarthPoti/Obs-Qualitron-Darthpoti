@@ -26,6 +26,9 @@
 #include "qualities.h"
 #include "server.h"
 #include "twitch.h"
+#include "kick.h"
+#include "youtube.h"
+#include "plat.h"
 #include "ui-loader.h"
 #include "version.h"
 
@@ -619,40 +622,70 @@ static void cb_settings(void *data, const struct ql_dock_settings *s)
 	pthread_mutex_unlock(&q.mtx);
 }
 
-static void cb_tw_connect(void *data)
+static struct ql_plat *other(int plat)
 {
-	(void)data;
-	ql_twitch_connect();
+	return plat == QL_PLAT_KICK ? ql_kick() : plat == QL_PLAT_YOUTUBE ? ql_youtube() : NULL;
 }
 
-static void cb_tw_cancel(void *data)
+static void cb_acc_connect(void *data, int plat)
 {
 	(void)data;
-	ql_twitch_cancel();
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_connect();
+	else if (other(plat))
+		ql_plat_connect(other(plat));
 }
 
-static void cb_tw_disconnect(void *data)
+static void cb_acc_cancel(void *data, int plat)
 {
 	(void)data;
-	ql_twitch_disconnect();
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_cancel();
+	else if (other(plat))
+		ql_plat_cancel(other(plat));
 }
 
-static void cb_tw_reload(void *data)
+static void cb_acc_disconnect(void *data, int plat)
 {
 	(void)data;
-	ql_twitch_reload();
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_disconnect();
+	else if (other(plat))
+		ql_plat_disconnect(other(plat));
 }
 
-static void cb_tw_save(void *data, const struct ql_stream_info *info)
+static void cb_info_reload(void *data, int plat)
 {
 	(void)data;
-	ql_twitch_save(info);
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_reload();
+	else if (other(plat))
+		ql_plat_add_job(other(plat), PJOB_RELOAD);
 }
 
-static void cb_tw_search(void *data, const char *query)
+static void cb_info_save(void *data, int plat, const struct ql_stream_info *info)
 {
 	(void)data;
-	ql_twitch_search(query);
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_save(info);
+	else if (other(plat))
+		ql_plat_save(other(plat), info);
+}
+
+static void cb_info_search(void *data, int plat, const char *query)
+{
+	(void)data;
+	if (plat == QL_PLAT_TWITCH)
+		ql_twitch_search(query);
+	else if (other(plat))
+		ql_plat_search(other(plat), query);
+}
+
+static void streams_changed(void)
+{
+	ql_twitch_stream_changed();
+	ql_plat_stream_changed(ql_kick());
+	ql_plat_stream_changed(ql_youtube());
 }
 
 /* ---------- eventos de OBS ---------- */
@@ -665,7 +698,7 @@ static void on_event(enum obs_frontend_event ev, void *data)
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED: {
 		q.streaming = true;
 		q.final_stop = false;
-		ql_twitch_stream_changed();
+		streams_changed();
 		q.manual = false;
 		q.rechecks = 0;
 		if (q.we_started)
@@ -682,7 +715,7 @@ static void on_event(enum obs_frontend_event ev, void *data)
 	}
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 		q.streaming = false;
-		ql_twitch_stream_changed();
+		streams_changed();
 		if (q.restarting) {
 			q.restarting = false;
 			q.start_at = os_gettime_ns() + RESTART_PAUSE_S * SEC;
@@ -745,12 +778,12 @@ static void add_dock(void)
 		.restart_now = cb_restart_now,
 		.cancel_restart = cb_cancel,
 		.settings_changed = cb_settings,
-		.twitch_connect = cb_tw_connect,
-		.twitch_cancel = cb_tw_cancel,
-		.twitch_disconnect = cb_tw_disconnect,
-		.info_reload = cb_tw_reload,
-		.info_save = cb_tw_save,
-		.category_search = cb_tw_search,
+		.account_connect = cb_acc_connect,
+		.account_cancel = cb_acc_cancel,
+		.account_disconnect = cb_acc_disconnect,
+		.info_reload = cb_info_reload,
+		.info_save = cb_info_save,
+		.category_search = cb_info_search,
 	};
 	void *w = ui->dock_create(QL_UI_ABI, footer.array, &q.cfg, &cb);
 	dstr_free(&footer);
@@ -785,6 +818,8 @@ void qualitron_init(void)
 	add_dock();
 	obs_add_main_render_callback(draw_browser, NULL);
 	ql_twitch_init();
+	ql_kick_init();
+	ql_youtube_init();
 	q.stop = false;
 	os_event_init(&q.wake, OS_EVENT_TYPE_AUTO);
 	q.thread_ok = pthread_create(&q.thread, NULL, timer_thread, NULL) == 0;
@@ -801,6 +836,8 @@ void qualitron_shutdown(void)
 	q.thread_ok = false;
 	ql_server_stop();
 	ql_twitch_shutdown();
+	ql_kick_shutdown();
+	ql_youtube_shutdown();
 	obs_remove_main_render_callback(draw_browser, NULL);
 	set_draw_source(NULL);
 	if (draw_tex) {

@@ -111,14 +111,14 @@ static void ui_account(int state, const char *code, const char *url, const char 
 {
 	const struct ql_ui *ui = ql_ui_get();
 	if (ui->dock_set_account)
-		ui->dock_set_account(QL_UI_ABI, state, tw.login, code, url, msg);
+		ui->dock_set_account(QL_UI_ABI, QL_PLAT_TWITCH, state, tw.login, code, url, msg);
 }
 
 static void ui_message(const char *msg, bool error)
 {
 	const struct ql_ui *ui = ql_ui_get();
 	if (ui->dock_set_message)
-		ui->dock_set_message(QL_UI_ABI, msg, error);
+		ui->dock_set_message(QL_UI_ABI, QL_PLAT_TWITCH, msg, error);
 }
 
 /* ---------- peticiones ---------- */
@@ -431,7 +431,7 @@ static void job_reload(bool quiet)
 		last_info = in;
 		const struct ql_ui *ui = ql_ui_get();
 		if (ui->dock_set_info)
-			ui->dock_set_info(QL_UI_ABI, &in);
+			ui->dock_set_info(QL_UI_ABI, QL_PLAT_TWITCH, &in);
 	}
 	obs_data_release(c);
 	obs_data_array_release(arr);
@@ -451,7 +451,7 @@ static void job_live(void)
 		snprintf(last_info.started_at, sizeof(last_info.started_at), "%s", in.started_at);
 		const struct ql_ui *ui = ql_ui_get();
 		if (ui->dock_set_info)
-			ui->dock_set_info(QL_UI_ABI, &last_info);
+			ui->dock_set_info(QL_UI_ABI, QL_PLAT_TWITCH, &last_info);
 	}
 }
 
@@ -592,7 +592,7 @@ static void job_search(const char *query)
 	}
 	const struct ql_ui *ui = ql_ui_get();
 	if (ui->dock_set_categories && d)
-		ui->dock_set_categories(QL_UI_ABI, query, names.array, ids.array);
+		ui->dock_set_categories(QL_UI_ABI, QL_PLAT_TWITCH, query, names.array, ids.array);
 	dstr_free(&names);
 	dstr_free(&ids);
 	obs_data_array_release(arr);

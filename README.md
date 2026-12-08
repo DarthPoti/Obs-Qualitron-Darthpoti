@@ -7,7 +7,7 @@
 
 # Qualitron by DarthPoti
 
-**Plugin de OBS Studio que, al empezar tu directo de Twitch, comprueba en menos de 3 segundos si tus espectadores pueden elegir calidad y te lo dice con un semáforo.** Desde el mismo panel cambias el título, la categoría, las etiquetas y el idioma de tu directo.
+**Plugin de OBS Studio que, al empezar tu directo de Twitch, comprueba en segundos si tus espectadores pueden elegir calidad y te lo dice con un semáforo.** Desde el mismo panel cambias el título y la categoría de tu directo en **Twitch, Kick y YouTube**.
 
 ¿Te ha pasado que inicias directo y solo se puede ver en «Original»? Twitch no siempre da **calidades** (1080p, 720p, 480p...) a los canales que no son Partner, y los espectadores con conexión justa se van. Normalmente toca ir al canal a mirarlo y, si no hay, parar y volver a empezar el directo hasta que salgan. Qualitron lo hace por ti.
 
@@ -16,10 +16,12 @@ Autor: **DarthPoti** · Versión: **2.0.0** · Licencia: GPL-3.0-or-later · **W
 ## Características
 
 - **Semáforo de calidades** en un panel de OBS: verde si hay calidades, rojo si solo está la original, ámbar mientras comprueba.
-- **Rápido:** empieza a mirar a los 2 segundos de iniciar la transmisión y repite cada segundo hasta que Twitch publica tu directo. La comprobación en sí tarda menos de 3 segundos.
-- **Reinicio del directo** con un botón o **automático** (al segundo de ver que no hay calidades, con el número máximo de intentos que elijas y un botón para cancelarlo). Si se agotan los intentos sin calidades, para el directo y te avisa..
+- **Rápido:** empieza a mirar a los 2 segundos de iniciar la transmisión y repite cada segundo hasta que Twitch publica tu directo. En cuanto Twitch publica tu directo, te lo dice en segundos.
+- **Reinicio del directo** con un botón o **automático** (al segundo de ver que no hay calidades, con el número máximo de intentos que elijas y un botón para cancelarlo). Si se agotan los intentos sin calidades, para el directo y te avisa.
 - **Información del directo** como en Twitch: título, categoría (con búsqueda mientras escribes), etiquetas, idioma, contenido de marca y clasificación del contenido. Muestra también si estás en directo, tus espectadores y el tiempo en directo.
 - **Conexión con Twitch con un código** (como en una tele), sin contraseñas en OBS. Solo pide permiso para cambiar la información del directo.
+- **Kick** (pestaña propia): título, categoría y etiquetas. Inicias sesión en la página oficial de Kick en tu navegador.
+- **YouTube (beta)** (pestaña propia): título, categoría y «Hecho para niños» del directo en curso o del próximo programado. Te conectas con un código en google.com/device. Mientras sea beta, solo pueden conectarse las cuentas de prueba que añada DarthPoti y la conexión dura 7 días (lo exige Google hasta verificar la app).
 - Funciona **sin conectar la cuenta** si solo quieres el semáforo: escribe tu canal en «Ajustes del semáforo».
 - **Guía dentro de OBS** con imágenes y botones Atrás/Siguiente la primera vez y con las **novedades** tras cada actualización (Herramientas › Qualitron).
 - **Actualizaciones desde OBS:** avisa si hay versión nueva. En Windows la descarga, comprueba su huella SHA-256 y la instala; en Mac y Linux abre la página de descarga.
@@ -47,17 +49,19 @@ Necesita la fuente **Navegador** de OBS (viene con OBS de obsproject.com en los 
 
 1. Abre OBS: verás el panel **Qualitron** (si no, menú **Paneles › Qualitron**).
 2. Pulsa **Conectar con Twitch**, escribe el código en la página que se abre y pulsa **Autorizar**.
-3. Cambia título, categoría o etiquetas si quieres y pulsa **Guardar en Twitch**.
+3. Cambia título, categoría o etiquetas si quieres y pulsa **Guardar en Twitch**. Para Kick o YouTube, cambia de pestaña en «Información del directo» y conecta esa cuenta.
 4. Inicia la transmisión y mira el semáforo. Si sale en rojo, pulsa **Reiniciar directo** o activa el reinicio automático en **Ajustes del semáforo**.
 
 ## Privacidad
 
-- La conexión con Twitch se guarda solo en tu equipo, en la carpeta de ajustes de OBS (`plugin_config/qualitron/cuenta.json`). «Desconectar» la borra y retira el permiso en Twitch.
-- Qualitron solo habla con Twitch (API oficial y reproductor) y con GitHub (para avisar de versiones nuevas). No envía datos a nadie más.
+- Las conexiones se guardan solo en tu equipo, en la carpeta de ajustes de OBS (`plugin_config/qualitron/cuenta.json`, `cuenta-kick.json` y `cuenta-youtube.json`). «Desconectar» las borra y retira el permiso en cada plataforma.
+- Cada persona conecta **su propia cuenta**: Qualitron solo cambia el canal de quien ha iniciado sesión en ese OBS.
+- Qualitron solo habla con Twitch, Kick y Google/YouTube (APIs oficiales) y con GitHub (para avisar de versiones nuevas). No envía datos a nadie más.
+- Para volver de Kick, el plugin escucha un momento en `http://localhost:51735/kick`, solo en tu equipo y solo mientras te conectas.
 
 ## Compilar
 
-Ver `scripts/` (Windows se compila con MinGW desde Linux y el panel con MSVC; macOS con clang; Linux con gcc, `libobs-dev`, `libcurl` y `qt6-base-dev`). Cada versión se compila sola en GitHub Actions. Pruebas: `tests/test_qualities.c` (lista de calidades y servidor local) y `tests/e2e-navegador.js` (servidor + página + reproductor de Twitch real con Playwright).
+Ver `scripts/` (Windows se compila con MinGW desde Linux y el panel con MSVC; macOS con clang; Linux con gcc, `libobs-dev`, `libcurl` y `qt6-base-dev`). Cada versión se compila sola en GitHub Actions. Las claves secretas de las apps de Kick y YouTube **no están en el código**: GitHub Actions las mete al compilar desde los Secrets del repositorio (`KICK_CLIENT_SECRET`, `YOUTUBE_CLIENT_SECRET`, ver `scripts/gen-secretos.sh`). Si compilas tú, usa tus propias apps o pon `kick_client_id`/`kick_client_secret` y `youtube_client_id`/`youtube_client_secret` en `plugin_config/qualitron/ajustes.json`. Pruebas: `tests/test_qualities.c` (lista de calidades y servidor local), `tests/prueba_plataformas.c` (conexión con Kick y YouTube) y `tests/e2e-navegador.js` (servidor + página + reproductor de Twitch real con Playwright).
 
 ## Uso de IA (transparencia)
 

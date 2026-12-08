@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Interfaz en C del panel (dock): semaforo de calidades arriba e
- * informacion del directo (titulo, categoria, etiquetas, idioma...) debajo.
+ * informacion del directo de Twitch, Kick y YouTube (pestanas) debajo.
  * En macOS y Linux se compila dentro del plugin; en Windows va en
  * qualitron-ui.dll (MSVC, como el Qt de OBS) junto con la ventana de la guia.
  */
@@ -20,7 +20,7 @@ extern "C" {
 #define QL_UI_API
 #endif
 
-#define QL_UI_ABI 2
+#define QL_UI_ABI 3
 
 /* luces del semaforo */
 enum ql_light {
@@ -31,10 +31,18 @@ enum ql_light {
 	QL_LIGHT_RESTART = 4,  /* ambar parpadeando: reiniciando el directo */
 };
 
-/* cuenta de Twitch */
+/* plataformas del panel de informacion del directo */
+enum ql_platform {
+	QL_PLAT_TWITCH = 0,
+	QL_PLAT_KICK = 1,
+	QL_PLAT_YOUTUBE = 2,
+	QL_PLAT_COUNT = 3,
+};
+
+/* cuenta de cada plataforma */
 enum ql_account {
 	QL_ACCOUNT_OFF = 0,     /* sin conectar */
-	QL_ACCOUNT_WAITING = 1, /* esperando a que escriba el codigo en Twitch */
+	QL_ACCOUNT_WAITING = 1, /* esperando el codigo (Twitch, YouTube) o el navegador (Kick) */
 	QL_ACCOUNT_ON = 2,      /* conectada */
 	QL_ACCOUNT_BUSY = 3,    /* conectando / comprobando */
 };
@@ -46,7 +54,7 @@ struct ql_dock_settings {
 	int wait_seconds; /* segundos tras empezar el directo antes de mirar */
 };
 
-/* informacion del directo, como la da y la recibe Twitch */
+/* informacion del directo, como la da y la recibe cada plataforma */
 struct ql_stream_info {
 	char title[512];
 	char category[256];
@@ -58,6 +66,8 @@ struct ql_stream_info {
 	int live;           /* en directo ahora */
 	int viewers;        /* espectadores (si live) */
 	char started_at[32]; /* hora de inicio ISO 8601 (si live) */
+	int kids;           /* YouTube: hecho para ninos */
+	int no_target;      /* YouTube: no hay directo activo ni programado */
 };
 
 struct ql_dock_callbacks {
@@ -68,13 +78,13 @@ struct ql_dock_callbacks {
 	void (*restart_now)(void *data);
 	void (*cancel_restart)(void *data);
 	void (*settings_changed)(void *data, const struct ql_dock_settings *s);
-	/* cuenta e informacion del directo */
-	void (*twitch_connect)(void *data);
-	void (*twitch_cancel)(void *data);
-	void (*twitch_disconnect)(void *data);
-	void (*info_reload)(void *data);
-	void (*info_save)(void *data, const struct ql_stream_info *info);
-	void (*category_search)(void *data, const char *query);
+	/* cuenta e informacion del directo (plat: enum ql_platform) */
+	void (*account_connect)(void *data, int plat);
+	void (*account_cancel)(void *data, int plat);
+	void (*account_disconnect)(void *data, int plat);
+	void (*info_reload)(void *data, int plat);
+	void (*info_save)(void *data, int plat, const struct ql_stream_info *info);
+	void (*category_search)(void *data, int plat, const char *query);
 	void *data;
 };
 
@@ -96,22 +106,22 @@ typedef void (*ql_dock_update_fn)(int abi, int light, const char *title, const c
 
 /* Cuenta. code/url solo con QL_ACCOUNT_WAITING; message: texto de ayuda o
  * error (puede ser NULL). */
-QL_UI_API void ql_dock_set_account(int abi, int state, const char *login, const char *code, const char *url,
+QL_UI_API void ql_dock_set_account(int abi, int plat, int state, const char *login, const char *code, const char *url,
 				   const char *message);
-typedef void (*ql_dock_set_account_fn)(int abi, int state, const char *login, const char *code, const char *url,
+typedef void (*ql_dock_set_account_fn)(int abi, int plat, int state, const char *login, const char *code, const char *url,
 				       const char *message);
 
-/* Rellena el formulario con lo que hay en Twitch. */
-QL_UI_API void ql_dock_set_info(int abi, const struct ql_stream_info *info);
-typedef void (*ql_dock_set_info_fn)(int abi, const struct ql_stream_info *info);
+/* Rellena el formulario con lo que hay en la plataforma. */
+QL_UI_API void ql_dock_set_info(int abi, int plat, const struct ql_stream_info *info);
+typedef void (*ql_dock_set_info_fn)(int abi, int plat, const struct ql_stream_info *info);
 
 /* Resultado de buscar categorias: nombres e ids separados por '\n'. */
-QL_UI_API void ql_dock_set_categories(int abi, const char *query, const char *names, const char *ids);
-typedef void (*ql_dock_set_categories_fn)(int abi, const char *query, const char *names, const char *ids);
+QL_UI_API void ql_dock_set_categories(int abi, int plat, const char *query, const char *names, const char *ids);
+typedef void (*ql_dock_set_categories_fn)(int abi, int plat, const char *query, const char *names, const char *ids);
 
 /* Mensaje bajo el formulario ("Guardado", errores...). error: en rojo. */
-QL_UI_API void ql_dock_set_message(int abi, const char *message, int error);
-typedef void (*ql_dock_set_message_fn)(int abi, const char *message, int error);
+QL_UI_API void ql_dock_set_message(int abi, int plat, const char *message, int error);
+typedef void (*ql_dock_set_message_fn)(int abi, int plat, const char *message, int error);
 
 /* Muestra el panel si esta oculto (primera instalacion). Hilo de la interfaz. */
 QL_UI_API void ql_dock_reveal(int abi);
