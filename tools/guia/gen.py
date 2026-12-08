@@ -20,17 +20,17 @@ T = {
    s3='twitch.tv/activate', s3b='Escribe el código y pulsa «Autorizar»',
    s4=['Título', 'Categoría', 'Etiquetas', 'Idioma', 'Clasificación'], s4b='Guardar en Twitch',
    s5a='Iniciar transmisión', s5b='Twitch publica tu directo', s5c='Semáforo', s5t='< 3 s',
-   s6a='Reiniciar directo', s6b='o en automático, con 8 s para cancelar',
+   s6a='Reiniciar directo', s6b='o en automático, al segundo',
    s7='¡LISTO!', s7b='Herramientas › Qualitron: guía de uso',
-   news='NOVEDADES', n=['Comprobación al instante', 'Arreglado en Mac', 'Avisa si algo bloquea']),
+   news='NOVEDADES', n=['Reinicio en 1 segundo', 'Comprobación al instante', 'Windows, Mac y Linux']),
  'en': dict(tag="Twitch quality options traffic light\n+ stream information", b=['Free', 'Win · Mac · Linux', 'Official Twitch API'],
    s2='Docks › Qualitron', s2b=['Green: quality options', 'Amber: checking', 'Red: source only'],
    s3='twitch.tv/activate', s3b='Type the code and press “Authorize”',
    s4=['Title', 'Category', 'Tags', 'Language', 'Classification'], s4b='Save to Twitch',
    s5a='Start streaming', s5b='Twitch publishes your stream', s5c='Traffic light', s5t='< 3 s',
-   s6a='Restart stream', s6b='or automatically, with 8 s to cancel',
+   s6a='Restart stream', s6b='or automatically, in one second',
    s7='ALL SET!', s7b='Tools › Qualitron: user guide',
-   news="WHAT'S NEW", n=['Instant check', 'Fixed on Mac', 'Warns if blocked']),
+   news="WHAT'S NEW", n=['Restart in 1 second', 'Instant check', 'Windows, Mac and Linux']),
 }
 
 def font(p, s): return ImageFont.truetype(p, s)

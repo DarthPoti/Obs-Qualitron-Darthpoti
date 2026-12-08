@@ -69,7 +69,7 @@ int main(int argc, char **argv)
 	ql_dock_update(QL_UI_ABI, QL_LIGHT_RED, text("Estado.SoloOriginal"), "1080p60 (original)\nTus espectadores no pueden bajar la calidad. Pulsa «Reiniciar directo» o activa el reinicio automático en Ajustes.", 1, 0);
 	ql_dock_set_account(QL_UI_ABI, QL_ACCOUNT_WAITING, "", "ABCD-EFGH", "", "");
 	shot("2-codigo");
-	ql_dock_update(QL_UI_ABI, QL_LIGHT_RESTART, text("Estado.Reinicio"), "Reinicio el directo en 8 segundos (intento 1 de 3). Pulsa «Cancelar reinicio» si no quieres.", 0, 1);
+	ql_dock_update(QL_UI_ABI, QL_LIGHT_RESTART, text("Estado.Reinicio"), "Reinicio el directo en un segundo (intento 1 de 3). Pulsa «Cancelar reinicio» si no quieres.", 0, 1);
 	ql_dock_set_account(QL_UI_ABI, QL_ACCOUNT_ON, "darthpoti", "", "", "");
 	ql_stream_info in = {};
 	strcpy(in.title, "Charlando con la comunidad | !discord !redes");

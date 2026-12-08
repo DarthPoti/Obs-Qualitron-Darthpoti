@@ -1,5 +1,12 @@
 # Historial de cambios de Qualitron by DarthPoti
 
+## 2.0.0 - 2026-12-08
+
+Versión estable.
+
+- Reinicio automático del directo en 1 segundo (antes 8) en cuanto se confirma que no hay calidades. Se puede seguir cancelando con «Cancelar reinicio».
+- Incluye todo lo de las 1.0.1 y 1.0.2: comprobación casi inmediata con el reproductor de Twitch preparado desde que abres OBS, arreglos en Mac, avisos claros si algo bloquea la comprobación y registro paso a paso.
+
 ## 1.0.2 - 2026-12-07
 
 - Comprobación casi inmediata: el reproductor de Twitch se deja preparado en oculto (sin reproducir) desde que abres OBS, y al empezar el directo solo tiene que volver a mirar tu canal (menos de 1 segundo en pruebas).

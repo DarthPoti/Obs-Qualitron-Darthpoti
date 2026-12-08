@@ -36,7 +36,7 @@
 #define PAGE_WAIT_S 10      /* lo que puede tardar en abrirse la pagina del comprobador */
 #define CHECK_LIMIT_S 60    /* lo maximo que se espera al reproductor (en algunos Mac tarda 25 s en arrancar) */
 #define RECHECK_S 15         /* segunda mirada antes de dar el rojo */
-#define RESTART_COUNTDOWN_S 8 /* tiempo para cancelar el reinicio automatico */
+#define RESTART_COUNTDOWN_S 1 /* reinicio automatico casi inmediato (pedido para la 2.0) */
 #define RESTART_PAUSE_S 5    /* pausa entre parar y volver a empezar */
 
 static struct {
@@ -385,8 +385,7 @@ static void handle_red(const char *summary)
 	if (q.cfg.auto_restart && q.streaming && q.restarts_done < q.cfg.max_restarts) {
 		q.restarts_done++;
 		q.stop_at = os_gettime_ns() + RESTART_COUNTDOWN_S * SEC;
-		dstr_printf(&d, T_("Estado.Reinicio.Detalle"), RESTART_COUNTDOWN_S, q.restarts_done,
-			    q.cfg.max_restarts);
+		dstr_printf(&d, T_("Estado.Reinicio.Detalle"), q.restarts_done, q.cfg.max_restarts);
 		set_status(QL_LIGHT_RESTART, T_("Estado.Reinicio"), d.array, false, true);
 		kick();
 	} else if (q.cfg.auto_restart && q.streaming) {

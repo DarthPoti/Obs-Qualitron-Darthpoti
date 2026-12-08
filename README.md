@@ -11,13 +11,13 @@
 
 ¿Te ha pasado que inicias directo y solo se puede ver en «Original»? Twitch no siempre da **calidades** (1080p, 720p, 480p...) a los canales que no son Partner, y los espectadores con conexión justa se van. Normalmente toca ir al canal a mirarlo y, si no hay, parar y volver a empezar el directo hasta que salgan. Qualitron lo hace por ti.
 
-Autor: **DarthPoti** · Versión: **1.0.2** · Licencia: GPL-3.0-or-later · **Windows 10/11, macOS 11+ (Apple Silicon e Intel) y Linux x86_64** · OBS Studio 30 o superior
+Autor: **DarthPoti** · Versión: **2.0.0** · Licencia: GPL-3.0-or-later · **Windows 10/11, macOS 11+ (Apple Silicon e Intel) y Linux x86_64** · OBS Studio 30 o superior
 
 ## Características
 
 - **Semáforo de calidades** en un panel de OBS: verde si hay calidades, rojo si solo está la original, ámbar mientras comprueba.
 - **Rápido:** empieza a mirar a los 2 segundos de iniciar la transmisión y repite cada segundo hasta que Twitch publica tu directo. La comprobación en sí tarda menos de 3 segundos.
-- **Reinicio del directo** con un botón o **automático** (con el número máximo de intentos que elijas y 8 segundos para cancelarlo antes de cada reinicio).
+- **Reinicio del directo** con un botón o **automático** (al segundo de ver que no hay calidades, con el número máximo de intentos que elijas y un botón para cancelarlo).
 - **Información del directo** como en Twitch: título, categoría (con búsqueda mientras escribes), etiquetas, idioma, contenido de marca y clasificación del contenido. Muestra también si estás en directo, tus espectadores y el tiempo en directo.
 - **Conexión con Twitch con un código** (como en una tele), sin contraseñas en OBS. Solo pide permiso para cambiar la información del directo.
 - Funciona **sin conectar la cuenta** si solo quieres el semáforo: escribe tu canal en «Ajustes del semáforo».
