@@ -299,7 +299,16 @@ static void *worker(void *arg)
 		if (live)
 			p->next_live = p->live_periodic ? os_gettime_ns() + LIVE_REFRESH_S * SEC : UINT64_MAX;
 		bool connected = p->access[0] != 0;
+		char ra[2048] = "", rr[1024] = "";
+		if (jobs & PJOB_REVOKE) {
+			snprintf(ra, sizeof(ra), "%s", p->revoke_access);
+			snprintf(rr, sizeof(rr), "%s", p->revoke_refresh);
+			p->revoke_access[0] = p->revoke_refresh[0] = 0;
+		}
 		pthread_mutex_unlock(&p->mtx);
+
+		if (ra[0] && p->ops->revoke)
+			p->ops->revoke(p, ra, rr);
 
 		if (jobs & PJOB_CONNECT)
 			p->ops->connect(p);
@@ -374,16 +383,15 @@ void ql_plat_cancel(struct ql_plat *p)
 
 void ql_plat_disconnect(struct ql_plat *p)
 {
-	char access[2048], refresh[1024];
+	/* se olvida ya; el permiso se retira en el hilo (sin frenar OBS) */
 	pthread_mutex_lock(&p->mtx);
-	snprintf(access, sizeof(access), "%s", p->access);
-	snprintf(refresh, sizeof(refresh), "%s", p->refresh);
+	snprintf(p->revoke_access, sizeof(p->revoke_access), "%s", p->access);
+	snprintf(p->revoke_refresh, sizeof(p->revoke_refresh), "%s", p->refresh);
 	p->access[0] = p->refresh[0] = p->user_id[0] = p->login[0] = 0;
 	memset(&p->last, 0, sizeof(p->last));
 	pthread_mutex_unlock(&p->mtx);
 	ql_plat_save_account(p);
-	if (access[0] && p->ops->revoke)
-		p->ops->revoke(p, access, refresh);
+	ql_plat_add_job(p, PJOB_REVOKE);
 	ql_plat_ui_account(p, QL_ACCOUNT_OFF, NULL, NULL, NULL);
 }
 

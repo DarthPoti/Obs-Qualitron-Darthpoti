@@ -24,6 +24,9 @@
 #include <QHash>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMainWindow>
+#include <QMenu>
+#include <QAction>
 #include <QMessageBox>
 #include <QMetaObject>
 #include <QPainter>
@@ -916,4 +919,51 @@ extern "C" void ql_dock_reveal(int abi)
 		dock->show();
 		dock->raise();
 	}
+}
+
+/* ---------- Herramientas > CodePoti > Qualitron ---------- */
+
+namespace {
+/* inserta el submenu en orden alfabetico entre los QMenu hermanos de "parent" */
+QMenu *find_or_make(QMenu *parent, const QString &object, const QString &title, bool sorted)
+{
+	if (QMenu *m = parent->findChild<QMenu *>(object, Qt::FindDirectChildrenOnly))
+		return m;
+	auto *m = new QMenu(title, parent);
+	m->setObjectName(object);
+	QAction *before = nullptr;
+	if (sorted) {
+		for (QAction *a : parent->actions()) {
+			QMenu *sub = a->menu();
+			if (sub && sub->objectName().startsWith(QStringLiteral("CodePoti_")) &&
+			    sub->title().compare(title, Qt::CaseInsensitive) > 0) {
+				before = a;
+				break;
+			}
+		}
+	}
+	if (before)
+		parent->insertMenu(before, m);
+	else
+		parent->addMenu(m);
+	return m;
+}
+} // namespace
+
+extern "C" int ql_menu_add(int abi, void *main_window, const char *plugin, const char *label, void (*cb)(void *),
+			   void *data)
+{
+	if (abi != QL_UI_ABI || !main_window || !plugin || !label || !cb)
+		return 0;
+	auto *main = static_cast<QWidget *>(main_window);
+	QMenu *tools = main->findChild<QMenu *>(QStringLiteral("menuTools"));
+	if (!tools)
+		return 0;
+	tools->setEnabled(true);
+	QMenu *codepoti = find_or_make(tools, QStringLiteral("CodePotiMenu"), QStringLiteral("CodePoti"), false);
+	QString name = QString::fromUtf8(plugin);
+	QMenu *mine = find_or_make(codepoti, QStringLiteral("CodePoti_") + name, name, true);
+	QAction *act = mine->addAction(QString::fromUtf8(label));
+	QObject::connect(act, &QAction::triggered, act, [cb, data]() { cb(data); });
+	return 1;
 }

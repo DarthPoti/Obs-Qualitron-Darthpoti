@@ -36,6 +36,7 @@ enum {
 	JOB_SAVE = 1 << 2,
 	JOB_SEARCH = 1 << 3,
 	JOB_LIVE = 1 << 4,
+	JOB_REVOKE = 1 << 5,
 };
 
 static struct {
@@ -52,6 +53,7 @@ static struct {
 
 	struct ql_stream_info pending_save;
 	char pending_search[128];
+	char revoke_token[128];
 	uint64_t next_live;
 } tw = {.mtx = PTHREAD_MUTEX_INITIALIZER};
 
@@ -617,7 +619,22 @@ static void *worker(void *arg)
 		bool live = os_gettime_ns() >= tw.next_live;
 		if (live)
 			tw.next_live = os_gettime_ns() + LIVE_REFRESH_S * 1000000000ULL;
+		char revoke[128] = "";
+		if (jobs & JOB_REVOKE) {
+			snprintf(revoke, sizeof(revoke), "%s", tw.revoke_token);
+			tw.revoke_token[0] = 0;
+		}
 		pthread_mutex_unlock(&tw.mtx);
+
+		if (revoke[0]) {
+			struct dstr body = {0};
+			dstr_printf(&body, "client_id=%s&token=%s", tw.client_id, revoke);
+			long st = 0;
+			char *res = ql_http("POST", ID_URL "/revoke", "Content-Type: application/x-www-form-urlencoded\r\n",
+					    body.array, &st);
+			bfree(res);
+			dstr_free(&body);
+		}
 
 		if (jobs & JOB_CONNECT)
 			job_connect();
@@ -689,23 +706,14 @@ void ql_twitch_cancel(void)
 
 void ql_twitch_disconnect(void)
 {
-	/* retirar el permiso en Twitch (si falla, al menos se olvida aqui) */
-	char token[128];
+	/* se olvida ya; el permiso se retira en Twitch desde el hilo (sin frenar OBS) */
 	pthread_mutex_lock(&tw.mtx);
-	snprintf(token, sizeof(token), "%s", tw.access);
+	snprintf(tw.revoke_token, sizeof(tw.revoke_token), "%s", tw.access);
 	tw.access[0] = tw.refresh[0] = tw.user_id[0] = tw.login[0] = 0;
 	pthread_mutex_unlock(&tw.mtx);
 	save_account();
 	memset(&last_info, 0, sizeof(last_info));
-	if (token[0]) {
-		struct dstr body = {0};
-		dstr_printf(&body, "client_id=%s&token=%s", tw.client_id, token);
-		long st = 0;
-		char *res = ql_http("POST", ID_URL "/revoke", "Content-Type: application/x-www-form-urlencoded\r\n",
-				    body.array, &st);
-		bfree(res);
-		dstr_free(&body);
-	}
+	add_job(JOB_REVOKE);
 	ui_account(QL_ACCOUNT_OFF, NULL, NULL, NULL);
 }
 

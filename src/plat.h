@@ -20,6 +20,7 @@ enum {
 	PJOB_SAVE = 1 << 2,
 	PJOB_SEARCH = 1 << 3,
 	PJOB_LIVE = 1 << 4,
+	PJOB_REVOKE = 1 << 5,
 };
 
 struct ql_plat;
@@ -60,6 +61,7 @@ struct ql_plat {
 
 	struct ql_stream_info pending_save;
 	char pending_search[128];
+	char revoke_access[2048], revoke_refresh[1024]; /* al desconectar (en el hilo) */
 	uint64_t next_live;
 	bool live_periodic; /* false: "en directo" solo tras empezar/acabar el directo */
 	int live_delay_s;   /* espera tras empezar/acabar el directo */

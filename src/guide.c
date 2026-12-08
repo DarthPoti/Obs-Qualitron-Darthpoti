@@ -21,6 +21,7 @@
 #include "guide.h"
 #include "guide-qt.h"
 #include "ui-loader.h"
+#include "menu.h"
 #include "version.h"
 #include "qualitron.h"
 
@@ -306,9 +307,9 @@ static void on_event(enum obs_frontend_event ev, void *data)
 
 void qualitron_guide_init(void)
 {
-	obs_frontend_add_tools_menu_item(obs_module_text("Menu.Guia"), menu_guide, NULL);
-	obs_frontend_add_tools_menu_item(obs_module_text("Menu.Novedades"), menu_news, NULL);
-	obs_frontend_add_tools_menu_item(obs_module_text("Menu.Panel"), menu_dock, NULL);
+	ql_menu_item("Menu.Corto.Guia", "Menu.Guia", menu_guide, NULL);
+	ql_menu_item("Menu.Corto.Novedades", "Menu.Novedades", menu_news, NULL);
+	ql_menu_item("Menu.Corto.Panel", "Menu.Panel", menu_dock, NULL);
 	obs_frontend_add_event_callback(on_event, NULL);
 }
 

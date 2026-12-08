@@ -40,6 +40,7 @@ static void load(void)
 				(ql_dock_set_categories_fn)(void *)GetProcAddress(h, "ql_dock_set_categories");
 			ui.dock_set_message = (ql_dock_set_message_fn)(void *)GetProcAddress(h, "ql_dock_set_message");
 			ui.guide_show = (ql_guide_qt_show_fn)(void *)GetProcAddress(h, "ql_guide_qt_show");
+			ui.menu_add = (ql_menu_add_fn)(void *)GetProcAddress(h, "ql_menu_add");
 		} else {
 			blog(LOG_WARNING, "[Qualitron] no se pudo cargar %s (error %lu)", path,
 			     (unsigned long)GetLastError());
@@ -61,6 +62,7 @@ static void load(void)
 	ui.dock_set_categories = ql_dock_set_categories;
 	ui.dock_set_message = ql_dock_set_message;
 	ui.guide_show = ql_guide_qt_show;
+	ui.menu_add = ql_menu_add;
 }
 #endif
 

@@ -22,7 +22,7 @@ T = {
    s5a='Iniciar transmisión', s5b='Twitch publica tu directo', s5c='Semáforo', s5t='en segundos',
    s5k=['Título · Categoría · Etiquetas', 'Título · Categoría · Para niños'], s5kb='YouTube en beta',
    s6a='Reiniciar directo', s6b='o en automático, al segundo',
-   s7='¡LISTO!', s7b='Herramientas › Qualitron: guía de uso',
+   s7='¡LISTO!', s7b='Herramientas › CodePoti › Qualitron',
    news='NOVEDADES', n=['Kick y YouTube', 'Reinicio en 1 segundo', 'Para si no hay calidades']),
  'en': dict(tag="Twitch quality options traffic light\n+ stream information", b=['Free', 'Win · Mac · Linux', 'Official Twitch API'],
    s2='Docks › Qualitron', s2b=['Green: quality options', 'Amber: checking', 'Red: source only'],
@@ -31,7 +31,7 @@ T = {
    s5a='Start streaming', s5b='Twitch publishes your stream', s5c='Traffic light', s5t='in seconds',
    s5k=['Title · Category · Tags', 'Title · Category · Made for kids'], s5kb='YouTube in beta',
    s6a='Restart stream', s6b='or automatically, in one second',
-   s7='ALL SET!', s7b='Tools › Qualitron: user guide',
+   s7='ALL SET!', s7b='Tools › CodePoti › Qualitron',
    news="WHAT'S NEW", n=['Kick and YouTube', 'Restart in 1 second', 'Stops if no qualities']),
 }
 

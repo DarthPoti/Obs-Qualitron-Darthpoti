@@ -127,6 +127,16 @@ typedef void (*ql_dock_set_message_fn)(int abi, int plat, const char *message, i
 QL_UI_API void ql_dock_reveal(int abi);
 typedef void (*ql_dock_reveal_fn)(int abi);
 
+/* Anade una entrada a Herramientas > CodePoti > <plugin> (submenu comun de
+ * los plugins de DarthPoti: QMenu "CodePotiMenu" dentro de "menuTools" y
+ * dentro "CodePoti_<plugin>", en orden alfabetico). main_window: el de
+ * obs_frontend_get_main_window(). Hilo de la interfaz. Devuelve 0 si no
+ * se ha podido (entonces se usa obs_frontend_add_tools_menu_item). */
+QL_UI_API int ql_menu_add(int abi, void *main_window, const char *plugin, const char *label, void (*cb)(void *),
+			  void *data);
+typedef int (*ql_menu_add_fn)(int abi, void *main_window, const char *plugin, const char *label, void (*cb)(void *),
+			      void *data);
+
 #ifdef __cplusplus
 }
 #endif

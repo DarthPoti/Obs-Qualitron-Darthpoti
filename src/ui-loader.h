@@ -14,6 +14,7 @@ struct ql_ui {
 	ql_dock_set_categories_fn dock_set_categories;
 	ql_dock_set_message_fn dock_set_message;
 	ql_guide_qt_show_fn guide_show;
+	ql_menu_add_fn menu_add;
 };
 
 /* Devuelve las funciones disponibles (las que falten valen NULL). En
