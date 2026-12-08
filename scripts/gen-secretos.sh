@@ -16,6 +16,7 @@ mkdir -p "$DIR"
 H="$DIR/qualitron-secretos.h"
 emit() { # nombre valor
   local name="$1" val="$2" key=0x5A i b out=""
+  val="$(printf '%s' "$val" | tr -d ' \t\r\n')"   # sin espacios ni saltos pegados por error
   if [ -z "$val" ]; then return; fi
   for ((i = 0; i < ${#val}; i++)); do
     b=$(printf '%d' "'${val:i:1}")

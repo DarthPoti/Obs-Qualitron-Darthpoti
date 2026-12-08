@@ -93,27 +93,58 @@ static bool kick_refresh(struct ql_plat *p)
 	return ok;
 }
 
+/* deja en el registro el motivo que da Kick (solo respuestas de error: no llevan claves) */
+static void log_error(const char *what, long st, const char *res)
+{
+	char msg[300] = "";
+	if (res)
+		snprintf(msg, sizeof(msg), "%s", res);
+	for (char *c = msg; *c; c++)
+		if (*c == '\r' || *c == '\n')
+			*c = ' ';
+	blog(LOG_WARNING, "[Qualitron] Kick %s: %ld %s", what, st, msg);
+}
+
 static bool fetch_user(struct ql_plat *p)
 {
 	long st = 0;
 	char *res = ql_plat_api(p, "GET", API_URL "/users", NULL, &st);
 	obs_data_t *d = st == 200 ? ql_json(res) : NULL;
 	obs_data_t *u = first_item(d);
-	bool ok = false;
+	char id[64] = "", name[128] = "";
 	if (u) {
-		pthread_mutex_lock(&p->mtx);
-		snprintf(p->user_id, sizeof(p->user_id), "%" PRId64, (int64_t)obs_data_get_int(u, "user_id"));
-		snprintf(p->login, sizeof(p->login), "%s", obs_data_get_string(u, "name"));
-		pthread_mutex_unlock(&p->mtx);
-		ql_plat_save_account(p);
-		ok = true;
+		snprintf(id, sizeof(id), "%" PRId64, (int64_t)obs_data_get_int(u, "user_id"));
+		snprintf(name, sizeof(name), "%s", obs_data_get_string(u, "name"));
 	} else {
-		blog(LOG_WARNING, "[Qualitron] Kick /users: %ld", st);
+		log_error("/users", st, res);
 	}
 	obs_data_release(u);
 	obs_data_release(d);
 	bfree(res);
-	return ok;
+
+	/* si /users no responde (permiso user:read), el canal propio tambien dice quien eres */
+	if (!name[0]) {
+		res = ql_plat_api(p, "GET", API_URL "/channels", NULL, &st);
+		d = st == 200 ? ql_json(res) : NULL;
+		u = first_item(d);
+		if (u) {
+			snprintf(id, sizeof(id), "%" PRId64, (int64_t)obs_data_get_int(u, "broadcaster_user_id"));
+			snprintf(name, sizeof(name), "%s", obs_data_get_string(u, "slug"));
+		} else {
+			log_error("/channels", st, res);
+		}
+		obs_data_release(u);
+		obs_data_release(d);
+		bfree(res);
+	}
+	if (!name[0])
+		return false;
+	pthread_mutex_lock(&p->mtx);
+	snprintf(p->user_id, sizeof(p->user_id), "%s", id);
+	snprintf(p->login, sizeof(p->login), "%s", name);
+	pthread_mutex_unlock(&p->mtx);
+	ql_plat_save_account(p);
+	return true;
 }
 
 static void kick_connect(struct ql_plat *p)
@@ -184,7 +215,7 @@ static void kick_connect(struct ql_plat *p)
 	dstr_free(&body);
 	bool ok = st == 200 && take_tokens(res);
 	if (!ok)
-		blog(LOG_WARNING, "[Qualitron] Kick /token: %ld", st);
+		log_error("/token", st, st == 200 ? "" : res);
 	bfree(res);
 	if (ok && fetch_user(p)) {
 		blog(LOG_INFO, "[Qualitron] conectado a Kick como %s", p->login);
