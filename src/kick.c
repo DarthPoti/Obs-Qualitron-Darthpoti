@@ -289,6 +289,8 @@ static void kick_reload(struct ql_plat *p, bool quiet)
 	long st = 0;
 	char *res = NULL;
 	if (read_channel(p, &in, &st, &res)) {
+		blog(LOG_INFO, "[Qualitron] Kick: canal leido (titulo %d letras, categoria %s, etiquetas %s)",
+		     (int)strlen(in.title), in.category[0] ? "si" : "no", in.tags[0] ? "si" : "no");
 		ql_plat_ui_info(p, &in);
 	} else if (!quiet && p->access[0]) {
 		obs_data_t *d = ql_json(res);
@@ -400,7 +402,17 @@ static void kick_save(struct ql_plat *p, struct ql_stream_info *in)
 	if (st == 204 || st == 200) {
 		blog(LOG_INFO, "[Qualitron] informacion del directo guardada en Kick");
 		bfree(res);
-		kick_reload(p, true);
+		/* Kick tarda unos segundos en devolver el titulo nuevo en GET /channels:
+		 * se muestra lo que se acaba de guardar y solo se toma de Kick si esta
+		 * en directo y cuantos espectadores hay */
+		struct ql_stream_info now, keep = *in;
+		if (read_channel(p, &now, NULL, NULL)) {
+			keep.live = now.live;
+			keep.viewers = now.viewers;
+			snprintf(keep.started_at, sizeof(keep.started_at), "%s", now.started_at);
+			snprintf(keep.language, sizeof(keep.language), "%s", now.language);
+		}
+		ql_plat_ui_info(p, &keep);
 		ql_plat_ui_message(p, T_("Kick.Guardado"), false);
 	} else {
 		if (p->access[0]) {
