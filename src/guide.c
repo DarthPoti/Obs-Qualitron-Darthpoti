@@ -172,6 +172,12 @@ static char *guide_image(const char *name)
 	dstr_printf(&rel, "guia/%s/%s.png", loc && strncmp(loc, "es", 2) == 0 ? "es" : "en", name);
 	char *path = obs_module_file(rel.array);
 	dstr_free(&rel);
+	/* en Windows obs_module_file puede dar una ruta relativa: mejor absoluta */
+	char *abs = path ? os_get_abs_path_ptr(path) : NULL;
+	if (abs) {
+		bfree(path);
+		return abs;
+	}
 	return path;
 }
 
