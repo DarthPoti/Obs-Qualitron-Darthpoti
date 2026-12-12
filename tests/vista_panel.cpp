@@ -55,7 +55,7 @@ int main(int argc, char **argv)
 	s.wait_seconds = 2;
 	ql_dock_callbacks cb = {};
 	cb.text = text;
-	QWidget *w = (QWidget *)ql_dock_create(QL_UI_ABI, "Qualitron 2.0.0 by DarthPoti", &s, &cb);
+	QWidget *w = (QWidget *)ql_dock_create(QL_UI_ABI, "Qualitron 2.1.0 by DarthPoti", &s, &cb);
 	w->resize(340, 640);
 	w->show();
 	QString out = argv[2];
@@ -124,5 +124,10 @@ int main(int argc, char **argv)
 	none.no_target = 1;
 	ql_dock_set_info(QL_UI_ABI, QL_PLAT_YOUTUBE, &none);
 	shot("12-youtube-sin-directo");
+	ql_dock_update(QL_UI_ABI, QL_LIGHT_RED, text("Estado.SoloOriginal"), "1080p60 (original)", 1, 0);
+	ql_dock_set_tip(QL_UI_ABI, QL_TIP_OFFER, text("Consejo.Rojo"));
+	shot("13-consejo");
+	ql_dock_set_tip(QL_UI_ABI, QL_TIP_INFO, text("Consejo.Reinicia"));
+	shot("14-consejo-reinicia");
 	return 0;
 }
