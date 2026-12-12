@@ -692,6 +692,13 @@ public:
 
 	/* ---------- semaforo ---------- */
 
+	void setTip(int kind, const QString &text)
+	{
+		tipText_->setText(text);
+		tipText_->setVisible(kind != QL_TIP_NONE && !text.isEmpty());
+		tipRow_->setVisible(kind == QL_TIP_OFFER && !text.isEmpty());
+	}
+
 	void setState(int light, const QString &title, const QString &detail, bool canRestart, bool pending)
 	{
 		lights_->setLight(light);
@@ -742,6 +749,32 @@ private:
 		buttons->addWidget(restart_);
 		buttons->addWidget(cancel_);
 		root->addLayout(buttons);
+
+		/* consejo: Retransmision mejorada (calidades desde el primer segundo) */
+		tipText_ = new QLabel(parent);
+		tipText_->setWordWrap(true);
+		tipText_->setStyleSheet(
+			QStringLiteral("QLabel{border:1px solid #3d8fe0;border-radius:4px;padding:6px;}"));
+		root->addWidget(tipText_);
+		tipRow_ = new QWidget(parent);
+		auto *tb = new QHBoxLayout(tipRow_);
+		tb->setContentsMargins(0, 0, 0, 0);
+		tipOn_ = new QPushButton(t("Consejo.Activar"), tipRow_);
+		tipOn_->setStyleSheet(QStringLiteral("QPushButton{font-weight:bold;}"));
+		tipOff_ = new QPushButton(t("Consejo.Ocultar"), tipRow_);
+		tb->addWidget(tipOn_);
+		tb->addWidget(tipOff_);
+		root->addWidget(tipRow_);
+		tipText_->setVisible(false);
+		tipRow_->setVisible(false);
+		QObject::connect(tipOn_, &QPushButton::clicked, this, [this]() {
+			if (cb_.tip_action)
+				cb_.tip_action(cb_.data, QL_TIP_ACTIVATE);
+		});
+		QObject::connect(tipOff_, &QPushButton::clicked, this, [this]() {
+			if (cb_.tip_action)
+				cb_.tip_action(cb_.data, QL_TIP_HIDE);
+		});
 
 		QObject::connect(check_, &QPushButton::clicked, this, [this]() {
 			if (cb_.check_now)
@@ -868,6 +901,9 @@ private:
 	Lights *lights_;
 	QLabel *title_, *detail_;
 	QPushButton *check_, *restart_, *cancel_;
+	QLabel *tipText_;
+	QWidget *tipRow_;
+	QPushButton *tipOn_, *tipOff_;
 	/* informacion del directo */
 	QTabBar *tabs_;
 	PlatformBox *boxes_[QL_PLAT_COUNT];
@@ -960,6 +996,17 @@ extern "C" void ql_dock_set_message(int abi, int plat, const char *message, int 
 		PlatformBox *b = g_dock ? g_dock->box(plat) : nullptr;
 		if (b)
 			b->setMessage(m, e);
+	});
+}
+
+extern "C" void ql_dock_set_tip(int abi, int kind, const char *text)
+{
+	if (abi != QL_UI_ABI)
+		return;
+	QString m = u8(text);
+	on_ui([=]() {
+		if (g_dock)
+			g_dock->setTip(kind, m);
 	});
 }
 
