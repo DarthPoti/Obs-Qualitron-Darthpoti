@@ -40,7 +40,10 @@ enum {
 	JOB_VOD_HINT = 1 << 6,
 };
 
-static struct {
+struct tw_acc {
+	int idx;      /* 0 = cuenta principal (la del semaforo) */
+	bool started; /* hilo en marcha */
+	struct ql_stream_info last_info;
 	pthread_mutex_t mtx;
 	pthread_t thread;
 	bool thread_ok;
@@ -67,52 +70,64 @@ static struct {
 		int tries;
 		uint64_t next;
 	} vods[8];
-} tw = {.mtx = PTHREAD_MUTEX_INITIALIZER};
+};
+
+static struct tw_acc accs[QL_MAX_ACCOUNTS];
 
 /* ---------- guardar la cuenta ---------- */
 
-static void load_account(void)
+/* cuenta.json (principal), cuenta-2.json, cuenta-3.json... (bfree) */
+static char *account_path(struct tw_acc *tw)
 {
-	char *path = obs_module_config_path("cuenta.json");
+	if (tw->idx == 0)
+		return obs_module_config_path("cuenta.json");
+	char name[32];
+	snprintf(name, sizeof(name), "cuenta-%d.json", tw->idx + 1);
+	return obs_module_config_path(name);
+}
+
+static void load_account(struct tw_acc *tw)
+{
+	char *path = account_path(tw);
 	obs_data_t *d = path ? obs_data_create_from_json_file_safe(path, "bak") : NULL;
 	if (d) {
-		snprintf(tw.access, sizeof(tw.access), "%s", obs_data_get_string(d, "access_token"));
-		snprintf(tw.refresh, sizeof(tw.refresh), "%s", obs_data_get_string(d, "refresh_token"));
-		snprintf(tw.user_id, sizeof(tw.user_id), "%s", obs_data_get_string(d, "user_id"));
-		snprintf(tw.login, sizeof(tw.login), "%s", obs_data_get_string(d, "login"));
-		tw.videos_scope = obs_data_get_bool(d, "permiso_videos");
+		snprintf(tw->access, sizeof(tw->access), "%s", obs_data_get_string(d, "access_token"));
+		snprintf(tw->refresh, sizeof(tw->refresh), "%s", obs_data_get_string(d, "refresh_token"));
+		snprintf(tw->user_id, sizeof(tw->user_id), "%s", obs_data_get_string(d, "user_id"));
+		snprintf(tw->login, sizeof(tw->login), "%s", obs_data_get_string(d, "login"));
+		tw->videos_scope = obs_data_get_bool(d, "permiso_videos");
 		obs_data_release(d);
 	}
 	bfree(path);
 
 	/* ID de la aplicacion de Twitch: el de Qualitron, o uno propio en ajustes.json */
-	snprintf(tw.client_id, sizeof(tw.client_id), "%s", QUALITRON_TWITCH_CLIENT_ID);
+	snprintf(tw->client_id, sizeof(tw->client_id), "%s", QUALITRON_TWITCH_CLIENT_ID);
 	path = obs_module_config_path("ajustes.json");
 	d = path ? obs_data_create_from_json_file(path) : NULL;
 	if (d) {
 		const char *own = obs_data_get_string(d, "twitch_client_id");
 		if (*own)
-			snprintf(tw.client_id, sizeof(tw.client_id), "%s", own);
+			snprintf(tw->client_id, sizeof(tw->client_id), "%s", own);
 		obs_data_release(d);
 	}
 	bfree(path);
 }
 
-static void save_account(void)
+static void save_account(struct tw_acc *tw)
 {
 	char *dir = obs_module_config_path("");
-	char *path = obs_module_config_path("cuenta.json");
+	char *path = account_path(tw);
 	if (dir && path) {
 		os_mkdirs(dir);
-		if (!tw.access[0]) {
+		if (!tw->access[0]) {
 			os_unlink(path);
 		} else {
 			obs_data_t *d = obs_data_create();
-			obs_data_set_string(d, "access_token", tw.access);
-			obs_data_set_string(d, "refresh_token", tw.refresh);
-			obs_data_set_string(d, "user_id", tw.user_id);
-			obs_data_set_string(d, "login", tw.login);
-			obs_data_set_bool(d, "permiso_videos", tw.videos_scope);
+			obs_data_set_string(d, "access_token", tw->access);
+			obs_data_set_string(d, "refresh_token", tw->refresh);
+			obs_data_set_string(d, "user_id", tw->user_id);
+			obs_data_set_string(d, "login", tw->login);
+			obs_data_set_bool(d, "permiso_videos", tw->videos_scope);
 			obs_data_save_json_safe(d, path, "tmp", "bak");
 			obs_data_release(d);
 		}
@@ -123,18 +138,18 @@ static void save_account(void)
 
 /* ---------- panel ---------- */
 
-static void ui_account(int state, const char *code, const char *url, const char *msg)
+static void ui_account(struct tw_acc *tw, int state, const char *code, const char *url, const char *msg)
 {
 	const struct ql_ui *ui = ql_ui_get();
 	if (ui->dock_set_account)
-		ui->dock_set_account(QL_UI_ABI, QL_PLAT_TWITCH, state, tw.login, code, url, msg);
+		ui->dock_set_account(QL_UI_ABI, QL_SLOT(QL_PLAT_TWITCH, tw->idx), state, tw->login, code, url, msg);
 }
 
-static void ui_message(const char *msg, bool error)
+static void ui_message(struct tw_acc *tw, const char *msg, bool error)
 {
 	const struct ql_ui *ui = ql_ui_get();
 	if (ui->dock_set_message)
-		ui->dock_set_message(QL_UI_ABI, QL_PLAT_TWITCH, msg, error);
+		ui->dock_set_message(QL_UI_ABI, QL_SLOT(QL_PLAT_TWITCH, tw->idx), msg, error);
 }
 
 /* ---------- peticiones ---------- */
@@ -144,22 +159,22 @@ static obs_data_t *parse(const char *json)
 	return json && *json == '{' ? obs_data_create_from_json(json) : NULL;
 }
 
-static void forget_tokens(void)
+static void forget_tokens(struct tw_acc *tw)
 {
-	pthread_mutex_lock(&tw.mtx);
-	tw.access[0] = tw.refresh[0] = 0;
-	pthread_mutex_unlock(&tw.mtx);
-	save_account();
+	pthread_mutex_lock(&tw->mtx);
+	tw->access[0] = tw->refresh[0] = 0;
+	pthread_mutex_unlock(&tw->mtx);
+	save_account(tw);
 }
 
 /* Pide un token nuevo con el de refresco. */
-static bool refresh_token(void)
+static bool refresh_token(struct tw_acc *tw)
 {
-	if (!tw.refresh[0])
+	if (!tw->refresh[0])
 		return false;
-	char *rt = ql_url_encode(tw.refresh);
+	char *rt = ql_url_encode(tw->refresh);
 	struct dstr body = {0};
-	dstr_printf(&body, "client_id=%s&grant_type=refresh_token&refresh_token=%s", tw.client_id, rt);
+	dstr_printf(&body, "client_id=%s&grant_type=refresh_token&refresh_token=%s", tw->client_id, rt);
 	long st = 0;
 	char *res = ql_http("POST", ID_URL "/token", "Content-Type: application/x-www-form-urlencoded\r\n", body.array,
 			    &st);
@@ -168,11 +183,11 @@ static bool refresh_token(void)
 	obs_data_t *d = st == 200 ? parse(res) : NULL;
 	bool ok = false;
 	if (d && *obs_data_get_string(d, "access_token")) {
-		pthread_mutex_lock(&tw.mtx);
-		snprintf(tw.access, sizeof(tw.access), "%s", obs_data_get_string(d, "access_token"));
-		snprintf(tw.refresh, sizeof(tw.refresh), "%s", obs_data_get_string(d, "refresh_token"));
-		pthread_mutex_unlock(&tw.mtx);
-		save_account();
+		pthread_mutex_lock(&tw->mtx);
+		snprintf(tw->access, sizeof(tw->access), "%s", obs_data_get_string(d, "access_token"));
+		snprintf(tw->refresh, sizeof(tw->refresh), "%s", obs_data_get_string(d, "refresh_token"));
+		pthread_mutex_unlock(&tw->mtx);
+		save_account(tw);
 		ok = true;
 	}
 	obs_data_release(d);
@@ -180,26 +195,26 @@ static bool refresh_token(void)
 	if (!ok && st >= 400 && st < 500) {
 		/* el permiso ya no vale (caducado o retirado): hay que volver a conectar */
 		blog(LOG_INFO, "[Qualitron] la conexion con Twitch ha caducado");
-		forget_tokens();
-		ui_account(QL_ACCOUNT_OFF, NULL, NULL, T_("Twitch.Caducado"));
+		forget_tokens(tw);
+		ui_account(tw, QL_ACCOUNT_OFF, NULL, NULL, T_("Twitch.Caducado"));
 	}
 	return ok;
 }
 
 /* Llamada a la API con el token; si ha caducado, lo renueva y repite. */
-static char *api(const char *method, const char *path, const char *json, long *st)
+static char *api(struct tw_acc *tw, const char *method, const char *path, const char *json, long *st)
 {
 	for (int attempt = 0; attempt < 2; attempt++) {
 		struct dstr url = {0}, h = {0};
 		dstr_printf(&url, "%s%s", API_URL, path);
-		dstr_printf(&h, "Client-Id: %s\r\nAuthorization: Bearer %s\r\n%s", tw.client_id, tw.access,
+		dstr_printf(&h, "Client-Id: %s\r\nAuthorization: Bearer %s\r\n%s", tw->client_id, tw->access,
 			    json ? "Content-Type: application/json\r\n" : "");
 		char *res = ql_http(method, url.array, h.array, json, st);
 		dstr_free(&url);
 		dstr_free(&h);
 		if (*st == 401 && attempt == 0) {
 			bfree(res);
-			if (!refresh_token())
+			if (!refresh_token(tw))
 				return NULL;
 			continue;
 		}
@@ -208,7 +223,7 @@ static char *api(const char *method, const char *path, const char *json, long *s
 	return NULL;
 }
 
-static void error_message(long st, const char *res)
+static void error_message(struct tw_acc *tw, long st, const char *res)
 {
 	struct dstr m = {0};
 	obs_data_t *d = parse(res);
@@ -217,7 +232,7 @@ static void error_message(long st, const char *res)
 		dstr_copy(&m, T_("Twitch.SinConexion"));
 	else
 		dstr_printf(&m, "%s (%ld%s%s)", T_("Twitch.Error"), st, *why ? ": " : "", why);
-	ui_message(m.array, true);
+	ui_message(tw, m.array, true);
 	blog(LOG_WARNING, "[Qualitron] Twitch: %s", m.array);
 	obs_data_release(d);
 	dstr_free(&m);
@@ -283,21 +298,21 @@ static void json_string_list(const char *json, const char *key, char *out, size_
 }
 
 
-static bool fetch_user(void)
+static bool fetch_user(struct tw_acc *tw)
 {
 	long st = 0;
-	char *res = api("GET", "/users", NULL, &st);
+	char *res = api(tw, "GET", "/users", NULL, &st);
 	obs_data_t *d = st == 200 ? parse(res) : NULL;
 	obs_data_array_t *arr = d ? obs_data_get_array(d, "data") : NULL;
 	obs_data_t *u = arr && obs_data_array_count(arr) ? obs_data_array_item(arr, 0) : NULL;
 	bool ok = false;
 	if (u) {
-		pthread_mutex_lock(&tw.mtx);
-		snprintf(tw.user_id, sizeof(tw.user_id), "%s", obs_data_get_string(u, "id"));
-		snprintf(tw.login, sizeof(tw.login), "%s", obs_data_get_string(u, "login"));
-		pthread_mutex_unlock(&tw.mtx);
-		save_account();
-		ok = tw.user_id[0] != 0;
+		pthread_mutex_lock(&tw->mtx);
+		snprintf(tw->user_id, sizeof(tw->user_id), "%s", obs_data_get_string(u, "id"));
+		snprintf(tw->login, sizeof(tw->login), "%s", obs_data_get_string(u, "login"));
+		pthread_mutex_unlock(&tw->mtx);
+		save_account(tw);
+		ok = tw->user_id[0] != 0;
 	}
 	obs_data_release(u);
 	obs_data_array_release(arr);
@@ -307,26 +322,26 @@ static bool fetch_user(void)
 }
 
 /* espera "secs" segundos o hasta que se cancele */
-static bool sleep_or_cancel(int secs)
+static bool sleep_or_cancel(struct tw_acc *tw, int secs)
 {
 	for (int i = 0; i < secs * 10; i++) {
-		if (tw.stop || tw.cancel_connect)
+		if (tw->stop || tw->cancel_connect)
 			return false;
 		os_sleep_ms(100);
 	}
-	return !(tw.stop || tw.cancel_connect);
+	return !(tw->stop || tw->cancel_connect);
 }
 
-static void job_connect(void)
+static void job_connect(struct tw_acc *tw)
 {
-	tw.cancel_connect = false;
-	ui_account(QL_ACCOUNT_BUSY, NULL, NULL, NULL);
+	tw->cancel_connect = false;
+	ui_account(tw, QL_ACCOUNT_BUSY, NULL, NULL, NULL);
 	/* el permiso de borrar videos solo se pide si esa opcion esta activada */
-	bool videos = tw.want_videos;
+	bool videos = tw->want_videos;
 	const char *scopes = videos ? "channel%3Amanage%3Abroadcast+channel%3Amanage%3Avideos"
 				    : "channel%3Amanage%3Abroadcast";
 	struct dstr body = {0};
-	dstr_printf(&body, "client_id=%s&scopes=%s", tw.client_id, scopes);
+	dstr_printf(&body, "client_id=%s&scopes=%s", tw->client_id, scopes);
 	long st = 0;
 	char *res = ql_http("POST", ID_URL "/device", "Content-Type: application/x-www-form-urlencoded\r\n",
 			    body.array, &st);
@@ -334,7 +349,7 @@ static void job_connect(void)
 	obs_data_t *d = st == 200 ? parse(res) : NULL;
 	bfree(res);
 	if (!d) {
-		ui_account(QL_ACCOUNT_OFF, NULL, NULL, T_(st ? "Twitch.ErrorConectar" : "Twitch.SinConexion"));
+		ui_account(tw, QL_ACCOUNT_OFF, NULL, NULL, T_(st ? "Twitch.ErrorConectar" : "Twitch.SinConexion"));
 		blog(LOG_WARNING, "[Qualitron] Twitch /device: %ld", st);
 		return;
 	}
@@ -349,19 +364,19 @@ static void job_connect(void)
 		interval = 5;
 	if (expires < 60)
 		expires = 1800;
-	ui_account(QL_ACCOUNT_WAITING, code, url, NULL);
+	ui_account(tw, QL_ACCOUNT_WAITING, code, url, NULL);
 
 	uint64_t end = os_gettime_ns() + (uint64_t)expires * 1000000000ULL;
 	while (os_gettime_ns() < end) {
-		if (!sleep_or_cancel(interval)) {
-			ui_account(QL_ACCOUNT_OFF, NULL, NULL, NULL);
+		if (!sleep_or_cancel(tw, interval)) {
+			ui_account(tw, QL_ACCOUNT_OFF, NULL, NULL, NULL);
 			return;
 		}
 		struct dstr b = {0};
 		dstr_printf(&b,
 			    "client_id=%s&scopes=%s&device_code=%s"
 			    "&grant_type=urn%%3Aietf%%3Aparams%%3Aoauth%%3Agrant-type%%3Adevice_code",
-			    tw.client_id, scopes, device);
+			    tw->client_id, scopes, device);
 		long s2 = 0;
 		char *r2 = ql_http("POST", ID_URL "/token", "Content-Type: application/x-www-form-urlencoded\r\n",
 				   b.array, &s2);
@@ -369,21 +384,21 @@ static void job_connect(void)
 		obs_data_t *t = parse(r2);
 		bfree(r2);
 		if (s2 == 200 && t && *obs_data_get_string(t, "access_token")) {
-			pthread_mutex_lock(&tw.mtx);
-			snprintf(tw.access, sizeof(tw.access), "%s", obs_data_get_string(t, "access_token"));
-			snprintf(tw.refresh, sizeof(tw.refresh), "%s", obs_data_get_string(t, "refresh_token"));
-			tw.videos_scope = videos;
-			pthread_mutex_unlock(&tw.mtx);
+			pthread_mutex_lock(&tw->mtx);
+			snprintf(tw->access, sizeof(tw->access), "%s", obs_data_get_string(t, "access_token"));
+			snprintf(tw->refresh, sizeof(tw->refresh), "%s", obs_data_get_string(t, "refresh_token"));
+			tw->videos_scope = videos;
+			pthread_mutex_unlock(&tw->mtx);
 			obs_data_release(t);
-			if (fetch_user()) {
-				blog(LOG_INFO, "[Qualitron] conectado a Twitch como %s", tw.login);
-				ui_account(QL_ACCOUNT_ON, NULL, NULL, NULL);
-				pthread_mutex_lock(&tw.mtx);
-				tw.jobs |= JOB_RELOAD;
-				pthread_mutex_unlock(&tw.mtx);
+			if (fetch_user(tw)) {
+				blog(LOG_INFO, "[Qualitron] conectado a Twitch como %s", tw->login);
+				ui_account(tw, QL_ACCOUNT_ON, NULL, NULL, NULL);
+				pthread_mutex_lock(&tw->mtx);
+				tw->jobs |= JOB_RELOAD;
+				pthread_mutex_unlock(&tw->mtx);
 			} else {
-				forget_tokens();
-				ui_account(QL_ACCOUNT_OFF, NULL, NULL, T_("Twitch.ErrorConectar"));
+				forget_tokens(tw);
+				ui_account(tw, QL_ACCOUNT_OFF, NULL, NULL, T_("Twitch.ErrorConectar"));
 			}
 			return;
 		}
@@ -395,19 +410,19 @@ static void job_connect(void)
 			interval++;
 		if (!pending && !slow && s2 != 0) {
 			/* denegado o codigo caducado */
-			ui_account(QL_ACCOUNT_OFF, NULL, NULL, T_("Twitch.Denegado"));
+			ui_account(tw, QL_ACCOUNT_OFF, NULL, NULL, T_("Twitch.Denegado"));
 			return;
 		}
 	}
-	ui_account(QL_ACCOUNT_OFF, NULL, NULL, T_("Twitch.CodigoCaducado"));
+	ui_account(tw, QL_ACCOUNT_OFF, NULL, NULL, T_("Twitch.CodigoCaducado"));
 }
 
-static void fill_live(struct ql_stream_info *in)
+static void fill_live(struct tw_acc *tw, struct ql_stream_info *in)
 {
 	struct dstr p = {0};
-	dstr_printf(&p, "/streams?user_id=%s", tw.user_id);
+	dstr_printf(&p, "/streams?user_id=%s", tw->user_id);
 	long st = 0;
-	char *res = api("GET", p.array, NULL, &st);
+	char *res = api(tw, "GET", p.array, NULL, &st);
 	dstr_free(&p);
 	obs_data_t *d = st == 200 ? parse(res) : NULL;
 	obs_data_array_t *arr = d ? obs_data_get_array(d, "data") : NULL;
@@ -421,23 +436,22 @@ static void fill_live(struct ql_stream_info *in)
 	bfree(res);
 }
 
-static struct ql_stream_info last_info;
 
-static void job_reload(bool quiet)
+static void job_reload(struct tw_acc *tw, bool quiet)
 {
-	if (!tw.access[0] || !tw.user_id[0])
+	if (!tw->access[0] || !tw->user_id[0])
 		return;
 	struct dstr p = {0};
-	dstr_printf(&p, "/channels?broadcaster_id=%s", tw.user_id);
+	dstr_printf(&p, "/channels?broadcaster_id=%s", tw->user_id);
 	long st = 0;
-	char *res = api("GET", p.array, NULL, &st);
+	char *res = api(tw, "GET", p.array, NULL, &st);
 	dstr_free(&p);
 	obs_data_t *d = st == 200 ? parse(res) : NULL;
 	obs_data_array_t *arr = d ? obs_data_get_array(d, "data") : NULL;
 	obs_data_t *c = arr && obs_data_array_count(arr) ? obs_data_array_item(arr, 0) : NULL;
 	if (!c) {
-		if (!quiet && tw.access[0])
-			error_message(st, res);
+		if (!quiet && tw->access[0])
+			error_message(tw, st, res);
 	} else {
 		struct ql_stream_info in;
 		memset(&in, 0, sizeof(in));
@@ -448,11 +462,11 @@ static void job_reload(bool quiet)
 		in.branded = obs_data_get_bool(c, "is_branded_content");
 		json_string_list(res, "tags", in.tags, sizeof(in.tags));
 		json_string_list(res, "content_classification_labels", in.labels, sizeof(in.labels));
-		fill_live(&in);
-		last_info = in;
+		fill_live(tw, &in);
+		tw->last_info = in;
 		const struct ql_ui *ui = ql_ui_get();
 		if (ui->dock_set_info)
-			ui->dock_set_info(QL_UI_ABI, QL_PLAT_TWITCH, &in);
+			ui->dock_set_info(QL_UI_ABI, QL_SLOT(QL_PLAT_TWITCH, tw->idx), &in);
 	}
 	obs_data_release(c);
 	obs_data_array_release(arr);
@@ -460,31 +474,31 @@ static void job_reload(bool quiet)
 	bfree(res);
 }
 
-static void job_live(void)
+static void job_live(struct tw_acc *tw)
 {
-	if (!tw.access[0] || !tw.user_id[0] || (!last_info.title[0] && !last_info.category[0] && !last_info.language[0]))
+	if (!tw->access[0] || !tw->user_id[0] || (!tw->last_info.title[0] && !tw->last_info.category[0] && !tw->last_info.language[0]))
 		return;
-	struct ql_stream_info in = last_info;
-	fill_live(&in);
-	if (in.live != last_info.live || in.viewers != last_info.viewers) {
-		last_info.live = in.live;
-		last_info.viewers = in.viewers;
-		snprintf(last_info.started_at, sizeof(last_info.started_at), "%s", in.started_at);
+	struct ql_stream_info in = tw->last_info;
+	fill_live(tw, &in);
+	if (in.live != tw->last_info.live || in.viewers != tw->last_info.viewers) {
+		tw->last_info.live = in.live;
+		tw->last_info.viewers = in.viewers;
+		snprintf(tw->last_info.started_at, sizeof(tw->last_info.started_at), "%s", in.started_at);
 		const struct ql_ui *ui = ql_ui_get();
 		if (ui->dock_set_info)
-			ui->dock_set_info(QL_UI_ABI, QL_PLAT_TWITCH, &last_info);
+			ui->dock_set_info(QL_UI_ABI, QL_SLOT(QL_PLAT_TWITCH, tw->idx), &tw->last_info);
 	}
 }
 
 /* Busca el id de una categoria por su nombre exacto (sin distinguir mayusculas). */
-static bool find_category(const char *name, char *id, size_t idsz)
+static bool find_category(struct tw_acc *tw, const char *name, char *id, size_t idsz)
 {
 	char *q = ql_url_encode(name);
 	struct dstr p = {0};
 	dstr_printf(&p, "/search/categories?first=20&query=%s", q);
 	bfree(q);
 	long st = 0;
-	char *res = api("GET", p.array, NULL, &st);
+	char *res = api(tw, "GET", p.array, NULL, &st);
 	dstr_free(&p);
 	obs_data_t *d = st == 200 ? parse(res) : NULL;
 	obs_data_array_t *arr = d ? obs_data_get_array(d, "data") : NULL;
@@ -503,12 +517,12 @@ static bool find_category(const char *name, char *id, size_t idsz)
 	return ok;
 }
 
-static void job_save(struct ql_stream_info in)
+static void job_save(struct tw_acc *tw, struct ql_stream_info in)
 {
-	if (!tw.access[0] || !tw.user_id[0])
+	if (!tw->access[0] || !tw->user_id[0])
 		return;
-	if (in.category[0] && !in.category_id[0] && !find_category(in.category, in.category_id, sizeof(in.category_id))) {
-		ui_message(T_("Twitch.CategoriaNoExiste"), true);
+	if (in.category[0] && !in.category_id[0] && !find_category(tw, in.category, in.category_id, sizeof(in.category_id))) {
+		ui_message(tw, T_("Twitch.CategoriaNoExiste"), true);
 		return;
 	}
 	obs_data_t *b = obs_data_create();
@@ -571,34 +585,34 @@ static void job_save(struct ql_stream_info in)
 	dstr_free(&tags);
 
 	struct dstr p = {0};
-	dstr_printf(&p, "/channels?broadcaster_id=%s", tw.user_id);
+	dstr_printf(&p, "/channels?broadcaster_id=%s", tw->user_id);
 	long st = 0;
-	char *res = api("PATCH", p.array, json.array, &st);
+	char *res = api(tw, "PATCH", p.array, json.array, &st);
 	dstr_free(&p);
 	dstr_free(&json);
 	if (st == 204 || st == 200) {
-		ui_message(T_("Twitch.Guardado"), false);
+		ui_message(tw, T_("Twitch.Guardado"), false);
 		blog(LOG_INFO, "[Qualitron] informacion del directo guardada en Twitch");
 		bfree(res);
-		job_reload(true);
-		ui_message(T_("Twitch.Guardado"), false);
+		job_reload(tw, true);
+		ui_message(tw, T_("Twitch.Guardado"), false);
 	} else {
-		if (tw.access[0])
-			error_message(st, res);
+		if (tw->access[0])
+			error_message(tw, st, res);
 		bfree(res);
 	}
 }
 
-static void job_search(const char *query)
+static void job_search(struct tw_acc *tw, const char *query)
 {
-	if (!tw.access[0])
+	if (!tw->access[0])
 		return;
 	char *q = ql_url_encode(query);
 	struct dstr p = {0};
 	dstr_printf(&p, "/search/categories?first=15&query=%s", q);
 	bfree(q);
 	long st = 0;
-	char *res = api("GET", p.array, NULL, &st);
+	char *res = api(tw, "GET", p.array, NULL, &st);
 	dstr_free(&p);
 	obs_data_t *d = st == 200 ? parse(res) : NULL;
 	obs_data_array_t *arr = d ? obs_data_get_array(d, "data") : NULL;
@@ -613,7 +627,7 @@ static void job_search(const char *query)
 	}
 	const struct ql_ui *ui = ql_ui_get();
 	if (ui->dock_set_categories && d)
-		ui->dock_set_categories(QL_UI_ABI, QL_PLAT_TWITCH, query, names.array, ids.array);
+		ui->dock_set_categories(QL_UI_ABI, QL_SLOT(QL_PLAT_TWITCH, tw->idx), query, names.array, ids.array);
 	dstr_free(&names);
 	dstr_free(&ids);
 	obs_data_array_release(arr);
@@ -669,12 +683,12 @@ static int parse_duration(const char *s)
 }
 
 /* 1: resuelto (borrado o no hay que borrarlo); 0: aun no se puede saber, mirar luego */
-static int vod_check(int64_t start, int64_t stop, int minutes)
+static int vod_check(struct tw_acc *tw, int64_t start, int64_t stop, int minutes)
 {
 	struct dstr path = {0};
-	dstr_printf(&path, "/videos?user_id=%s&type=archive&first=10", tw.user_id);
+	dstr_printf(&path, "/videos?user_id=%s&type=archive&first=10", tw->user_id);
 	long st = 0;
-	char *res = api("GET", path.array, NULL, &st);
+	char *res = api(tw, "GET", path.array, NULL, &st);
 	dstr_free(&path);
 	obs_data_t *d = st == 200 ? parse(res) : NULL;
 	bfree(res);
@@ -707,8 +721,8 @@ static int vod_check(int64_t start, int64_t stop, int minutes)
 
 	/* nunca borrar el video de un directo que sigue en marcha (Twitch a veces
 	 * junta en el mismo video un directo que se corta y vuelve enseguida) */
-	dstr_printf(&path, "/streams?user_id=%s", tw.user_id);
-	res = api("GET", path.array, NULL, &st);
+	dstr_printf(&path, "/streams?user_id=%s", tw->user_id);
+	res = api(tw, "GET", path.array, NULL, &st);
 	dstr_free(&path);
 	d = st == 200 ? parse(res) : NULL;
 	bfree(res);
@@ -732,22 +746,22 @@ static int vod_check(int64_t start, int64_t stop, int minutes)
 		return 0; /* en directo y es el video mas nuevo: esperar a ver el del directo actual */
 
 	dstr_printf(&path, "/videos?id=%s", id);
-	res = api("DELETE", path.array, NULL, &st);
+	res = api(tw, "DELETE", path.array, NULL, &st);
 	dstr_free(&path);
 	if (st == 200) {
 		struct dstr m = {0};
 		dstr_printf(&m, T_("Twitch.Vods.Borrado"), dur / 60, dur % 60);
-		ui_message(m.array, false);
+		ui_message(tw, m.array, false);
 		blog(LOG_INFO, "[Qualitron] directo guardado de %d s borrado de Twitch (menos de %d min)", dur,
 		     minutes);
 		dstr_free(&m);
 	} else if (st == 401 || st == 403) {
-		pthread_mutex_lock(&tw.mtx);
-		tw.videos_scope = false;
-		pthread_mutex_unlock(&tw.mtx);
-		if (tw.access[0]) {
-			save_account();
-			ui_message(T_("Twitch.Vods.Reconectar"), true);
+		pthread_mutex_lock(&tw->mtx);
+		tw->videos_scope = false;
+		pthread_mutex_unlock(&tw->mtx);
+		if (tw->access[0]) {
+			save_account(tw);
+			ui_message(tw, T_("Twitch.Vods.Reconectar"), true);
 		}
 		blog(LOG_WARNING, "[Qualitron] Twitch no deja borrar el directo guardado: %ld", st);
 	} else {
@@ -757,56 +771,56 @@ static int vod_check(int64_t start, int64_t stop, int minutes)
 	return 1;
 }
 
-static void job_vods(void)
+static void job_vods(struct tw_acc *tw)
 {
 	static const int WAIT_S[] = {45, 120, 300};
-	for (size_t i = 0; i < sizeof(tw.vods) / sizeof(tw.vods[0]); i++) {
-		pthread_mutex_lock(&tw.mtx);
-		bool due = tw.vods[i].used && os_gettime_ns() >= tw.vods[i].next;
-		int64_t start = tw.vods[i].start, stop = tw.vods[i].stop;
-		int minutes = tw.vods[i].minutes, tries = tw.vods[i].tries;
-		pthread_mutex_unlock(&tw.mtx);
+	for (size_t i = 0; i < sizeof(tw->vods) / sizeof(tw->vods[0]); i++) {
+		pthread_mutex_lock(&tw->mtx);
+		bool due = tw->vods[i].used && os_gettime_ns() >= tw->vods[i].next;
+		int64_t start = tw->vods[i].start, stop = tw->vods[i].stop;
+		int minutes = tw->vods[i].minutes, tries = tw->vods[i].tries;
+		pthread_mutex_unlock(&tw->mtx);
 		if (!due)
 			continue;
-		bool done = !tw.access[0] || !tw.videos_scope || vod_check(start, stop, minutes) || tries >= 2;
-		pthread_mutex_lock(&tw.mtx);
+		bool done = !tw->access[0] || !tw->videos_scope || vod_check(tw, start, stop, minutes) || tries >= 2;
+		pthread_mutex_lock(&tw->mtx);
 		if (done) {
-			tw.vods[i].used = false;
+			tw->vods[i].used = false;
 		} else {
-			tw.vods[i].tries = tries + 1;
-			tw.vods[i].next = os_gettime_ns() + (uint64_t)WAIT_S[tries + 1] * SEC_NS;
+			tw->vods[i].tries = tries + 1;
+			tw->vods[i].next = os_gettime_ns() + (uint64_t)WAIT_S[tries + 1] * SEC_NS;
 		}
-		pthread_mutex_unlock(&tw.mtx);
+		pthread_mutex_unlock(&tw->mtx);
 	}
 }
 
 static void *worker(void *arg)
 {
-	(void)arg;
+	struct tw_acc *tw = arg;
 	os_set_thread_name("qualitron-twitch");
-	while (!tw.stop) {
-		os_event_timedwait(tw.wake, 1000);
-		if (tw.stop)
+	while (!tw->stop) {
+		os_event_timedwait(tw->wake, 1000);
+		if (tw->stop)
 			break;
-		pthread_mutex_lock(&tw.mtx);
-		int jobs = tw.jobs;
-		tw.jobs = 0;
-		struct ql_stream_info save = tw.pending_save;
+		pthread_mutex_lock(&tw->mtx);
+		int jobs = tw->jobs;
+		tw->jobs = 0;
+		struct ql_stream_info save = tw->pending_save;
 		char search[128];
-		snprintf(search, sizeof(search), "%s", tw.pending_search);
-		bool live = os_gettime_ns() >= tw.next_live;
+		snprintf(search, sizeof(search), "%s", tw->pending_search);
+		bool live = os_gettime_ns() >= tw->next_live;
 		if (live)
-			tw.next_live = os_gettime_ns() + LIVE_REFRESH_S * 1000000000ULL;
+			tw->next_live = os_gettime_ns() + LIVE_REFRESH_S * 1000000000ULL;
 		char revoke[128] = "";
 		if (jobs & JOB_REVOKE) {
-			snprintf(revoke, sizeof(revoke), "%s", tw.revoke_token);
-			tw.revoke_token[0] = 0;
+			snprintf(revoke, sizeof(revoke), "%s", tw->revoke_token);
+			tw->revoke_token[0] = 0;
 		}
-		pthread_mutex_unlock(&tw.mtx);
+		pthread_mutex_unlock(&tw->mtx);
 
 		if (revoke[0]) {
 			struct dstr body = {0};
-			dstr_printf(&body, "client_id=%s&token=%s", tw.client_id, revoke);
+			dstr_printf(&body, "client_id=%s&token=%s", tw->client_id, revoke);
 			long st = 0;
 			char *res = ql_http("POST", ID_URL "/revoke", "Content-Type: application/x-www-form-urlencoded\r\n",
 					    body.array, &st);
@@ -815,155 +829,211 @@ static void *worker(void *arg)
 		}
 
 		if (jobs & JOB_CONNECT)
-			job_connect();
+			job_connect(tw);
 		if (jobs & JOB_SAVE)
-			job_save(save);
+			job_save(tw, save);
 		if (jobs & JOB_SEARCH)
-			job_search(search);
+			job_search(tw, search);
 		if (jobs & JOB_RELOAD)
-			job_reload(false);
+			job_reload(tw, false);
 		else if (live || (jobs & JOB_LIVE))
-			job_live();
+			job_live(tw);
 		if (jobs & JOB_VOD_HINT)
-			ui_message(T_("Twitch.Vods.Reconectar"), true);
-		job_vods();
+			ui_message(tw, T_("Twitch.Vods.Reconectar"), true);
+		job_vods(tw);
 	}
 	return NULL;
 }
 
-static void add_job(int job)
+static void add_job(struct tw_acc *tw, int job)
 {
-	pthread_mutex_lock(&tw.mtx);
-	tw.jobs |= job;
-	pthread_mutex_unlock(&tw.mtx);
-	if (tw.wake)
-		os_event_signal(tw.wake);
+	pthread_mutex_lock(&tw->mtx);
+	tw->jobs |= job;
+	pthread_mutex_unlock(&tw->mtx);
+	if (tw->wake)
+		os_event_signal(tw->wake);
 }
 
 /* ---------- lo que usa el resto del plugin ---------- */
 
+static struct tw_acc *acc(int a)
+{
+	return a >= 0 && a < QL_MAX_ACCOUNTS ? &accs[a] : NULL;
+}
+
+static void start(struct tw_acc *tw)
+{
+	if (tw->started)
+		return;
+	tw->stop = false;
+	tw->next_live = os_gettime_ns() + LIVE_REFRESH_S * 1000000000ULL;
+	os_event_init(&tw->wake, OS_EVENT_TYPE_AUTO);
+	tw->thread_ok = pthread_create(&tw->thread, NULL, worker, tw) == 0;
+	tw->started = true;
+}
+
 void ql_twitch_init(void)
 {
-	load_account();
-	tw.stop = false;
-	tw.next_live = os_gettime_ns() + LIVE_REFRESH_S * 1000000000ULL;
-	os_event_init(&tw.wake, OS_EVENT_TYPE_AUTO);
-	tw.thread_ok = pthread_create(&tw.thread, NULL, worker, NULL) == 0;
-	if (tw.access[0]) {
-		ui_account(QL_ACCOUNT_ON, NULL, NULL, NULL);
-		add_job(JOB_RELOAD);
-	} else {
-		ui_account(QL_ACCOUNT_OFF, NULL, NULL, NULL);
+	for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+		struct tw_acc *tw = &accs[a];
+		memset(tw, 0, sizeof(*tw));
+		tw->idx = a;
+		pthread_mutex_init(&tw->mtx, NULL);
+		load_account(tw);
+		/* las cuentas extra solo se arrancan si estan conectadas */
+		if (a == 0 || tw->access[0])
+			start(tw);
+		if (tw->access[0]) {
+			ui_account(tw, QL_ACCOUNT_ON, NULL, NULL, NULL);
+			add_job(tw, JOB_RELOAD);
+		} else if (a == 0) {
+			ui_account(tw, QL_ACCOUNT_OFF, NULL, NULL, NULL);
+		}
 	}
 }
 
 void ql_twitch_shutdown(void)
 {
-	tw.stop = true;
-	tw.cancel_connect = true;
-	if (tw.wake)
-		os_event_signal(tw.wake);
-	if (tw.thread_ok)
-		pthread_join(tw.thread, NULL);
-	tw.thread_ok = false;
-	if (tw.wake)
-		os_event_destroy(tw.wake);
-	tw.wake = NULL;
+	for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+		struct tw_acc *tw = &accs[a];
+		if (!tw->started)
+			continue;
+		tw->stop = true;
+		tw->cancel_connect = true;
+		if (tw->wake)
+			os_event_signal(tw->wake);
+		if (tw->thread_ok)
+			pthread_join(tw->thread, NULL);
+		tw->thread_ok = false;
+		if (tw->wake)
+			os_event_destroy(tw->wake);
+		tw->wake = NULL;
+		tw->started = false;
+	}
 }
 
-void ql_twitch_connect(void)
+void ql_twitch_connect(int a)
 {
-	if (!tw.client_id[0]) {
-		ui_account(QL_ACCOUNT_OFF, NULL, NULL, T_("Twitch.ErrorConectar"));
+	struct tw_acc *tw = acc(a);
+	if (!tw)
+		return;
+	if (!tw->client_id[0]) {
+		ui_account(tw, QL_ACCOUNT_OFF, NULL, NULL, T_("Twitch.ErrorConectar"));
 		return;
 	}
-	add_job(JOB_CONNECT);
+	start(tw);
+	add_job(tw, JOB_CONNECT);
 }
 
-void ql_twitch_cancel(void)
+void ql_twitch_cancel(int a)
 {
-	tw.cancel_connect = true;
+	struct tw_acc *tw = acc(a);
+	if (tw)
+		tw->cancel_connect = true;
 }
 
-void ql_twitch_disconnect(void)
+void ql_twitch_disconnect(int a)
 {
+	struct tw_acc *tw = acc(a);
+	if (!tw)
+		return;
 	/* se olvida ya; el permiso se retira en Twitch desde el hilo (sin frenar OBS) */
-	pthread_mutex_lock(&tw.mtx);
-	snprintf(tw.revoke_token, sizeof(tw.revoke_token), "%s", tw.access);
-	tw.access[0] = tw.refresh[0] = tw.user_id[0] = tw.login[0] = 0;
-	tw.videos_scope = false;
-	pthread_mutex_unlock(&tw.mtx);
-	save_account();
-	memset(&last_info, 0, sizeof(last_info));
-	add_job(JOB_REVOKE);
-	ui_account(QL_ACCOUNT_OFF, NULL, NULL, NULL);
+	pthread_mutex_lock(&tw->mtx);
+	memcpy(tw->revoke_token, tw->access, sizeof(tw->revoke_token)); /* mismo tamaño */
+	tw->revoke_token[sizeof(tw->revoke_token) - 1] = 0;
+	tw->access[0] = tw->refresh[0] = tw->user_id[0] = tw->login[0] = 0;
+	tw->videos_scope = false;
+	memset(&tw->last_info, 0, sizeof(tw->last_info));
+	pthread_mutex_unlock(&tw->mtx);
+	save_account(tw);
+	add_job(tw, JOB_REVOKE);
+	ui_account(tw, QL_ACCOUNT_OFF, NULL, NULL, NULL);
 }
 
-void ql_twitch_reload(void)
+void ql_twitch_reload(int a)
 {
-	add_job(JOB_RELOAD);
+	struct tw_acc *tw = acc(a);
+	if (tw)
+		add_job(tw, JOB_RELOAD);
 }
 
-void ql_twitch_save(const struct ql_stream_info *info)
+void ql_twitch_save(int a, const struct ql_stream_info *info)
 {
-	pthread_mutex_lock(&tw.mtx);
-	tw.pending_save = *info;
-	pthread_mutex_unlock(&tw.mtx);
-	add_job(JOB_SAVE);
+	struct tw_acc *tw = acc(a);
+	if (!tw)
+		return;
+	pthread_mutex_lock(&tw->mtx);
+	tw->pending_save = *info;
+	pthread_mutex_unlock(&tw->mtx);
+	add_job(tw, JOB_SAVE);
 }
 
-void ql_twitch_search(const char *query)
+void ql_twitch_search(int a, const char *query)
 {
-	pthread_mutex_lock(&tw.mtx);
-	snprintf(tw.pending_search, sizeof(tw.pending_search), "%s", query ? query : "");
-	pthread_mutex_unlock(&tw.mtx);
-	add_job(JOB_SEARCH);
+	struct tw_acc *tw = acc(a);
+	if (!tw)
+		return;
+	pthread_mutex_lock(&tw->mtx);
+	snprintf(tw->pending_search, sizeof(tw->pending_search), "%s", query ? query : "");
+	pthread_mutex_unlock(&tw->mtx);
+	add_job(tw, JOB_SEARCH);
 }
 
 void ql_twitch_stream_changed(void)
 {
 	/* al empezar o acabar el directo, actualizar "en directo" en unos segundos */
-	pthread_mutex_lock(&tw.mtx);
-	tw.next_live = os_gettime_ns() + 8 * 1000000000ULL;
-	pthread_mutex_unlock(&tw.mtx);
+	for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+		struct tw_acc *tw = &accs[a];
+		pthread_mutex_lock(&tw->mtx);
+		tw->next_live = os_gettime_ns() + 8 * 1000000000ULL;
+		pthread_mutex_unlock(&tw->mtx);
+	}
 }
 
 void ql_twitch_short_vods(bool on)
 {
-	pthread_mutex_lock(&tw.mtx);
-	bool hint = on && !tw.want_videos && tw.access[0] && !tw.videos_scope;
-	tw.want_videos = on;
-	pthread_mutex_unlock(&tw.mtx);
-	/* activada con una conexion antigua: hay que volver a conectar para dar el permiso */
-	if (hint)
-		add_job(JOB_VOD_HINT);
+	for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+		struct tw_acc *tw = &accs[a];
+		pthread_mutex_lock(&tw->mtx);
+		bool hint = on && !tw->want_videos && tw->access[0] && !tw->videos_scope;
+		tw->want_videos = on;
+		pthread_mutex_unlock(&tw->mtx);
+		/* activada con una conexion antigua: hay que volver a conectar para dar el permiso */
+		if (hint && tw->started)
+			add_job(tw, JOB_VOD_HINT);
+	}
 }
 
-void ql_twitch_stream_ended(int64_t start, int64_t stop, int minutes)
+void ql_twitch_stream_ended(int64_t start_t, int64_t stop_t, int minutes)
 {
-	pthread_mutex_lock(&tw.mtx);
-	if (tw.want_videos && tw.access[0] && start > 0 && stop >= start && stop - start < (int64_t)minutes * 60) {
-		for (size_t i = 0; i < sizeof(tw.vods) / sizeof(tw.vods[0]); i++) {
-			if (tw.vods[i].used)
-				continue;
-			tw.vods[i].used = true;
-			tw.vods[i].start = start;
-			tw.vods[i].stop = stop;
-			tw.vods[i].minutes = minutes;
-			tw.vods[i].tries = 0;
-			tw.vods[i].next = os_gettime_ns() + 45 * SEC_NS;
-			break;
+	for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+		struct tw_acc *tw = &accs[a];
+		pthread_mutex_lock(&tw->mtx);
+		if (tw->started && tw->want_videos && tw->access[0] && start_t > 0 && stop_t >= start_t &&
+		    stop_t - start_t < (int64_t)minutes * 60) {
+			for (size_t i = 0; i < sizeof(tw->vods) / sizeof(tw->vods[0]); i++) {
+				if (tw->vods[i].used)
+					continue;
+				tw->vods[i].used = true;
+				tw->vods[i].start = start_t;
+				tw->vods[i].stop = stop_t;
+				tw->vods[i].minutes = minutes;
+				tw->vods[i].tries = 0;
+				tw->vods[i].next = os_gettime_ns() + 45 * SEC_NS;
+				break;
+			}
 		}
+		pthread_mutex_unlock(&tw->mtx);
 	}
-	pthread_mutex_unlock(&tw.mtx);
 }
 
 bool ql_twitch_login(char *out, size_t size)
 {
-	pthread_mutex_lock(&tw.mtx);
-	bool ok = tw.access[0] && tw.login[0];
+	struct tw_acc *tw = &accs[0];
+	pthread_mutex_lock(&tw->mtx);
+	bool ok = tw->access[0] && tw->login[0];
 	if (ok)
-		snprintf(out, size, "%s", tw.login);
-	pthread_mutex_unlock(&tw.mtx);
+		snprintf(out, size, "%s", tw->login);
+	pthread_mutex_unlock(&tw->mtx);
 	return ok;
 }

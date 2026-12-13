@@ -34,6 +34,8 @@ Twitch no ofrece ninguna forma oficial de consultar las calidades de un directo.
 
 La página del reproductor la sirve el propio plugin solo para tu equipo (`http://localhost`, nunca hacia la red).
 
+**Varias cuentas (desde la 2.1):** si emites a más de un canal de la misma plataforma, en cada pestaña del panel usa el selector **Cuenta › + Añadir otra cuenta** (hasta 4 por plataforma). Cada cuenta tiene su propio título, categoría y etiquetas. Para conectar una segunda cuenta, cierra antes la sesión de la primera en el navegador (o usa una ventana privada).
+
 **Consejo:** con **Enhanced Broadcasting** (Retransmisión mejorada, en OBS › Ajustes › Emisión) tu equipo envía las calidades y Twitch las muestra siempre, si tu tarjeta gráfica lo admite (NVIDIA GTX 900 / AMD RX 6000 o superior). Desde la 2.1, si la tienes desactivada, el panel de Qualitron te propone activarla con un clic (se aplica al reiniciar OBS).
 
 ## Instalación

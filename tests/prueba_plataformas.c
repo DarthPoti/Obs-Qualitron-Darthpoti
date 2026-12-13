@@ -37,12 +37,15 @@ const char *obs_module_text(const char *k)
 }
 
 /* --- panel falso --- */
-static const char *pname(int p)
+static const char *pname(int slot)
 {
+	int p = QL_SLOT_PLAT(slot);
+	if (QL_SLOT_ACC(slot) > 0)
+		return p == QL_PLAT_KICK ? "kick-extra" : p == QL_PLAT_YOUTUBE ? "youtube-extra" : "twitch-extra";
 	return p == QL_PLAT_KICK ? "kick" : p == QL_PLAT_YOUTUBE ? "youtube" : "twitch";
 }
 static char last_url[2048];
-static int last_state[3];
+static int last_state[QL_SLOT_COUNT];
 static void f_account(int abi, int plat, int state, const char *login, const char *code, const char *url, const char *msg)
 {
 	(void)abi;
@@ -50,7 +53,8 @@ static void f_account(int abi, int plat, int state, const char *login, const cha
 	       code ? code : "", url ? url : "", msg ? msg : "");
 	if (url && plat == QL_PLAT_KICK)
 		snprintf(last_url, sizeof(last_url), "%s", url);
-	last_state[plat] = state;
+	if (plat >= 0 && plat < QL_SLOT_COUNT)
+		last_state[plat] = state;
 	fflush(stdout);
 }
 static void f_message(int abi, int plat, const char *m, int e)
@@ -114,7 +118,7 @@ int main(void)
 	int fails = 0;
 
 	/* YouTube: codigo real y luego rechazo por la clave falsa */
-	ql_plat_connect(ql_youtube());
+	ql_plat_connect(ql_youtube(0));
 	wait_state(QL_PLAT_YOUTUBE, QL_ACCOUNT_WAITING, 15);
 	if (last_state[QL_PLAT_YOUTUBE] != QL_ACCOUNT_WAITING) {
 		printf("FALLO: YouTube no ha dado codigo\n");
@@ -124,11 +128,11 @@ int main(void)
 	if (last_state[QL_PLAT_YOUTUBE] != QL_ACCOUNT_OFF) {
 		printf("FALLO: YouTube sigue esperando con clave falsa\n");
 		fails++;
-		ql_plat_cancel(ql_youtube());
+		ql_plat_cancel(ql_youtube(0));
 	}
 
 	/* Kick: direccion de inicio de sesion y vuelta del navegador */
-	ql_plat_connect(ql_kick());
+	ql_plat_connect(ql_kick(0));
 	wait_state(QL_PLAT_KICK, QL_ACCOUNT_WAITING, 10);
 	const char *st = strstr(last_url, "state=");
 	if (!strstr(last_url, "code_challenge_method=S256") || !st) {
@@ -145,7 +149,7 @@ int main(void)
 		printf("FALLO: Kick acepto un state falso\n");
 		fails++;
 	}
-	ql_plat_connect(ql_kick());
+	ql_plat_connect(ql_kick(0));
 	wait_state(QL_PLAT_KICK, QL_ACCOUNT_WAITING, 10);
 	os_sleep_ms(300);
 	st = strstr(last_url, "state=");
@@ -161,9 +165,9 @@ int main(void)
 	}
 
 	/* cancelar mientras espera */
-	ql_plat_connect(ql_kick());
+	ql_plat_connect(ql_kick(0));
 	wait_state(QL_PLAT_KICK, QL_ACCOUNT_WAITING, 10);
-	ql_plat_cancel(ql_kick());
+	ql_plat_cancel(ql_kick(0));
 	wait_state(QL_PLAT_KICK, QL_ACCOUNT_OFF, 5);
 	if (last_state[QL_PLAT_KICK] != QL_ACCOUNT_OFF) {
 		printf("FALLO: cancelar Kick no funciona\n");

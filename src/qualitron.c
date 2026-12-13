@@ -743,77 +743,86 @@ static void cb_settings(void *data, const struct ql_dock_settings *s)
 	ql_twitch_short_vods(vods);
 }
 
-static struct ql_plat *other(int plat)
+/* plat: hueco del panel (QL_SLOT): plataforma + cuenta */
+static struct ql_plat *other(int slot)
 {
-	return plat == QL_PLAT_KICK ? ql_kick() : plat == QL_PLAT_YOUTUBE ? ql_youtube() : NULL;
+	int plat = QL_SLOT_PLAT(slot), acc = QL_SLOT_ACC(slot);
+	return plat == QL_PLAT_KICK ? ql_kick(acc) : plat == QL_PLAT_YOUTUBE ? ql_youtube(acc) : NULL;
 }
 
-static void cb_acc_connect(void *data, int plat)
+static bool is_twitch(int slot)
 {
-	(void)data;
-	if (plat == QL_PLAT_TWITCH)
-		ql_twitch_connect();
-	else if (other(plat))
-		ql_plat_connect(other(plat));
+	return QL_SLOT_PLAT(slot) == QL_PLAT_TWITCH;
 }
 
-static void cb_acc_cancel(void *data, int plat)
+static void cb_acc_connect(void *data, int slot)
 {
 	(void)data;
-	if (plat == QL_PLAT_TWITCH)
-		ql_twitch_cancel();
-	else if (other(plat))
-		ql_plat_cancel(other(plat));
+	if (is_twitch(slot))
+		ql_twitch_connect(QL_SLOT_ACC(slot));
+	else if (other(slot))
+		ql_plat_connect(other(slot));
 }
 
-static void cb_acc_disconnect(void *data, int plat)
+static void cb_acc_cancel(void *data, int slot)
 {
 	(void)data;
-	if (plat == QL_PLAT_TWITCH)
-		ql_twitch_disconnect();
-	else if (other(plat))
-		ql_plat_disconnect(other(plat));
+	if (is_twitch(slot))
+		ql_twitch_cancel(QL_SLOT_ACC(slot));
+	else if (other(slot))
+		ql_plat_cancel(other(slot));
 }
 
-static void cb_info_reload(void *data, int plat)
+static void cb_acc_disconnect(void *data, int slot)
 {
 	(void)data;
-	if (plat == QL_PLAT_TWITCH)
-		ql_twitch_reload();
-	else if (other(plat))
-		ql_plat_add_job(other(plat), PJOB_RELOAD);
+	if (is_twitch(slot))
+		ql_twitch_disconnect(QL_SLOT_ACC(slot));
+	else if (other(slot))
+		ql_plat_disconnect(other(slot));
 }
 
-static void cb_info_save(void *data, int plat, const struct ql_stream_info *info)
+static void cb_info_reload(void *data, int slot)
 {
 	(void)data;
-	if (plat == QL_PLAT_TWITCH)
-		ql_twitch_save(info);
-	else if (other(plat))
-		ql_plat_save(other(plat), info);
+	if (is_twitch(slot))
+		ql_twitch_reload(QL_SLOT_ACC(slot));
+	else if (other(slot))
+		ql_plat_add_job(other(slot), PJOB_RELOAD);
 }
 
-static void cb_info_search(void *data, int plat, const char *query)
+static void cb_info_save(void *data, int slot, const struct ql_stream_info *info)
 {
 	(void)data;
-	if (plat == QL_PLAT_TWITCH)
-		ql_twitch_search(query);
-	else if (other(plat))
-		ql_plat_search(other(plat), query);
+	if (is_twitch(slot))
+		ql_twitch_save(QL_SLOT_ACC(slot), info);
+	else if (other(slot))
+		ql_plat_save(other(slot), info);
 }
 
-static void cb_thumbnail(void *data, int plat, const char *path)
+static void cb_info_search(void *data, int slot, const char *query)
 {
 	(void)data;
-	if (plat == QL_PLAT_YOUTUBE)
-		ql_plat_thumbnail(ql_youtube(), path);
+	if (is_twitch(slot))
+		ql_twitch_search(QL_SLOT_ACC(slot), query);
+	else if (other(slot))
+		ql_plat_search(other(slot), query);
+}
+
+static void cb_thumbnail(void *data, int slot, const char *path)
+{
+	(void)data;
+	if (QL_SLOT_PLAT(slot) == QL_PLAT_YOUTUBE && other(slot))
+		ql_plat_thumbnail(other(slot), path);
 }
 
 static void streams_changed(void)
 {
 	ql_twitch_stream_changed();
-	ql_plat_stream_changed(ql_kick());
-	ql_plat_stream_changed(ql_youtube());
+	for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+		ql_plat_stream_changed(ql_kick(a));
+		ql_plat_stream_changed(ql_youtube(a));
+	}
 }
 
 /* ---------- eventos de OBS ---------- */

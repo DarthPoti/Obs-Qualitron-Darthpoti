@@ -6,4 +6,5 @@
 struct ql_plat;
 void ql_kick_init(void);
 void ql_kick_shutdown(void);
-struct ql_plat *ql_kick(void);
+/* cuenta acc (0 = principal, hasta QL_MAX_ACCOUNTS-1) */
+struct ql_plat *ql_kick(int acc);

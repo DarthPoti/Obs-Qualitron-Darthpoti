@@ -37,6 +37,7 @@
 #include <QPushButton>
 #include <QRadialGradient>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTabBar>
 #include <QStringListModel>
@@ -163,9 +164,10 @@ class PlatformBox : public QWidget {
 public:
 	PlatformBox(int plat, const ql_dock_callbacks &cb, QWidget *parent) : QWidget(parent), plat_(plat), cb_(cb)
 	{
-		twitch_ = plat == QL_PLAT_TWITCH;
-		kick_ = plat == QL_PLAT_KICK;
-		youtube_ = plat == QL_PLAT_YOUTUBE;
+		/* plat es el hueco (QL_SLOT): plataforma + cuenta */
+		twitch_ = QL_SLOT_PLAT(plat) == QL_PLAT_TWITCH;
+		kick_ = QL_SLOT_PLAT(plat) == QL_PLAT_KICK;
+		youtube_ = QL_SLOT_PLAT(plat) == QL_PLAT_YOUTUBE;
 		maxTitle_ = twitch_ ? 140 : youtube_ ? 100 : 0;
 
 		auto *root = new QVBoxLayout(this);
@@ -325,6 +327,13 @@ private:
 		help->setWordWrap(true);
 		help->setStyleSheet(QStringLiteral("QLabel{color:#9aa6b4;}"));
 		off->addWidget(help);
+		if (QL_SLOT_ACC(plat_) > 0) {
+			/* otra cuenta: el navegador autoriza con la cuenta que tenga abierta */
+			auto *other = new QLabel(t("Panel.OtraCuenta.Ayuda"), pageOff_);
+			other->setWordWrap(true);
+			other->setStyleSheet(QStringLiteral("QLabel{color:#f2b134;}"));
+			off->addWidget(other);
+		}
 		connect_ = new QPushButton(tp("Conectar"), pageOff_);
 		connect_->setStyleSheet(buttonStyle());
 		off->addWidget(connect_);
@@ -682,12 +691,96 @@ public:
 
 	QString t(const char *key) const { return cb_.text ? u8(cb_.text(key)) : QString::fromUtf8(key); }
 
-	PlatformBox *box(int plat) const { return plat >= 0 && plat < QL_PLAT_COUNT ? boxes_[plat] : nullptr; }
+	PlatformBox *box(int slot) const { return slot >= 0 && slot < QL_SLOT_COUNT ? boxes_[slot] : nullptr; }
 
 	void selectTab(int plat)
 	{
-		for (int i = 0; i < QL_PLAT_COUNT; i++)
-			boxes_[i]->setVisible(i == plat);
+		curPlat_ = plat;
+		int show = QL_SLOT(plat, curAcc_[plat]);
+		for (int i = 0; i < QL_SLOT_COUNT; i++)
+			boxes_[i]->setVisible(i == show);
+		for (int p = 0; p < QL_PLAT_COUNT; p++)
+			accRow_[p]->setVisible(p == plat && rowWanted(p));
+	}
+
+	/* ---------- varias cuentas por plataforma ---------- */
+
+	bool slotVisible(int plat, int acc) const
+	{
+		int s = QL_SLOT(plat, acc);
+		return acc == 0 || state_[s] != QL_ACCOUNT_OFF || added_[s];
+	}
+
+	bool rowWanted(int plat) const
+	{
+		if (state_[QL_SLOT(plat, 0)] == QL_ACCOUNT_ON)
+			return true;
+		for (int a = 1; a < QL_MAX_ACCOUNTS; a++)
+			if (slotVisible(plat, a))
+				return true;
+		return false;
+	}
+
+	void refreshAccounts(int plat)
+	{
+		QComboBox *c = accSel_[plat];
+		QSignalBlocker block(c);
+		c->clear();
+		bool free = false;
+		for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+			int s = QL_SLOT(plat, a);
+			if (!slotVisible(plat, a)) {
+				free = true;
+				continue;
+			}
+			QString name = state_[s] == QL_ACCOUNT_ON && !login_[s].isEmpty()
+					       ? login_[s]
+					       : t("Panel.Cuenta.SinConectar").arg(a + 1);
+			c->addItem(name, a);
+		}
+		if (free && state_[QL_SLOT(plat, 0)] == QL_ACCOUNT_ON)
+			c->addItem(t("Panel.Cuenta.Anadir"), -1);
+		int i = c->findData(curAcc_[plat]);
+		c->setCurrentIndex(i < 0 ? 0 : i);
+		if (i < 0)
+			curAcc_[plat] = 0;
+		if (plat == curPlat_)
+			selectTab(plat);
+	}
+
+	void accountChanged(int slot, int state, const QString &login)
+	{
+		if (slot < 0 || slot >= QL_SLOT_COUNT)
+			return;
+		int plat = QL_SLOT_PLAT(slot), acc = QL_SLOT_ACC(slot);
+		/* una cuenta extra que se desconecta desaparece de la lista */
+		if (acc > 0 && state == QL_ACCOUNT_OFF && state_[slot] == QL_ACCOUNT_ON) {
+			added_[slot] = false;
+			if (curAcc_[plat] == acc)
+				curAcc_[plat] = 0;
+		}
+		state_[slot] = state;
+		if (!login.isEmpty())
+			login_[slot] = login;
+		refreshAccounts(plat);
+	}
+
+	void pickAccount(int plat, int index)
+	{
+		int acc = accSel_[plat]->itemData(index).toInt();
+		if (acc < 0) {
+			for (int a = 1; a < QL_MAX_ACCOUNTS; a++) {
+				if (!slotVisible(plat, a)) {
+					added_[QL_SLOT(plat, a)] = true;
+					acc = a;
+					break;
+				}
+			}
+			if (acc < 0)
+				acc = 0;
+		}
+		curAcc_[plat] = acc;
+		refreshAccounts(plat);
 	}
 
 	/* ---------- semaforo ---------- */
@@ -809,10 +902,24 @@ private:
 		tabs_->addTab(QStringLiteral("YouTube"));
 		tabs_->setTabToolTip(QL_PLAT_YOUTUBE, t("Panel.YouTube.Beta"));
 		root->addWidget(tabs_);
-		for (int i = 0; i < QL_PLAT_COUNT; i++) {
+		for (int p = 0; p < QL_PLAT_COUNT; p++) {
+			accRow_[p] = new QWidget(parent);
+			auto *row = new QHBoxLayout(accRow_[p]);
+			row->setContentsMargins(0, 4, 0, 0);
+			row->addWidget(new QLabel(t("Panel.Cuenta"), accRow_[p]));
+			accSel_[p] = new QComboBox(accRow_[p]);
+			accSel_[p]->setToolTip(t("Panel.Cuenta.Ayuda"));
+			row->addWidget(accSel_[p], 1);
+			root->addWidget(accRow_[p]);
+			QObject::connect(accSel_[p], QOverload<int>::of(&QComboBox::activated), this,
+					 [this, p](int i) { pickAccount(p, i); });
+		}
+		for (int i = 0; i < QL_SLOT_COUNT; i++) {
 			boxes_[i] = new PlatformBox(i, cb_, parent);
 			root->addWidget(boxes_[i]);
 		}
+		for (int p = 0; p < QL_PLAT_COUNT; p++)
+			refreshAccounts(p);
 		selectTab(QL_PLAT_TWITCH);
 		QObject::connect(tabs_, &QTabBar::currentChanged, this, [this](int i) { selectTab(i); });
 	}
@@ -906,7 +1013,14 @@ private:
 	QPushButton *tipOn_, *tipOff_;
 	/* informacion del directo */
 	QTabBar *tabs_;
-	PlatformBox *boxes_[QL_PLAT_COUNT];
+	PlatformBox *boxes_[QL_SLOT_COUNT];
+	QWidget *accRow_[QL_PLAT_COUNT];
+	QComboBox *accSel_[QL_PLAT_COUNT];
+	int curAcc_[QL_PLAT_COUNT] = {};
+	int curPlat_ = QL_PLAT_TWITCH;
+	int state_[QL_SLOT_COUNT] = {};
+	QString login_[QL_SLOT_COUNT];
+	bool added_[QL_SLOT_COUNT] = {};
 	/* ajustes del semaforo */
 	QLineEdit *channel_;
 	QCheckBox *auto_, *vod_;
@@ -957,6 +1071,7 @@ extern "C" void ql_dock_set_account(int abi, int plat, int state, const char *lo
 		if (!b)
 			return;
 		b->setAccount(state, l, c, u, m);
+		g_dock->accountChanged(plat, state, l);
 		if (state == QL_ACCOUNT_WAITING)
 			b->openUrl();
 	});
