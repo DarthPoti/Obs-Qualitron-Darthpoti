@@ -1,5 +1,9 @@
 # Historial de cambios de Qualitron by DarthPoti
 
+## 2.1.1 - 2026-12-13
+
+- El acceso a YouTube (beta) se pide ahora en **darthpoti@codepoti.com**, el correo de contacto de CodePoti.
+
 ## 2.1.0 - 2026-12-13
 
 - **Nuevo: varias cuentas por plataforma.** Si emites a más de un canal de Twitch, Kick o YouTube a la vez, cada pestaña tiene un selector «Cuenta» con «+ Añadir otra cuenta» (hasta 4 por plataforma). Cada cuenta tiene su propio título, categoría y etiquetas (en YouTube también miniatura y «Hecho para niños»), así cada transmisión saliente lleva lo suyo. El semáforo de calidades sigue mirando la cuenta principal de Twitch.
@@ -9,7 +13,7 @@
 
 Versión estable.
 
-- **Nuevo: Kick y YouTube.** El panel «Información del directo» tiene pestañas Twitch, Kick y YouTube. En Kick cambias el título, la categoría y las etiquetas (inicio de sesión en la página oficial de Kick). En YouTube (beta) cambias el título, la categoría, la miniatura y «Hecho para niños» del directo en curso o del próximo programado (conexión con un código en google.com/device; mientras sea beta solo pueden entrar cuentas de prueba: pide acceso en jotoquemon@gmail.com).
+- **Nuevo: Kick y YouTube.** El panel «Información del directo» tiene pestañas Twitch, Kick y YouTube. En Kick cambias el título, la categoría y las etiquetas (inicio de sesión en la página oficial de Kick). En YouTube (beta) cambias el título, la categoría, la miniatura y «Hecho para niños» del directo en curso o del próximo programado (conexión con un código en google.com/device; mientras sea beta solo pueden entrar cuentas de prueba: pide acceso en darthpoti@codepoti.com).
 - **Nuevo (opcional): borrar los directos guardados muy cortos.** En «Ajustes del semáforo» puedes activar que Qualitron borre de Twitch el vídeo guardado de un directo que haya durado menos de los minutos que elijas (5 de serie). Viene desactivado. Solo borra el vídeo de ese directo y nunca el de un directo en marcha. Twitch pide un permiso más: hay que volver a conectar la cuenta una vez.
 - Menú más ordenado: todo lo de Qualitron está ahora en **Herramientas › CodePoti › Qualitron** (submenú común a los plugins de DarthPoti).
 - Desconectar una cuenta ya no puede dejar OBS esperando si la conexión a internet va lenta.
