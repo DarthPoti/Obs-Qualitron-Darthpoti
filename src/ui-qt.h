@@ -20,7 +20,7 @@ extern "C" {
 #define QL_UI_API
 #endif
 
-#define QL_UI_ABI 4
+#define QL_UI_ABI 5
 
 /* luces del semaforo */
 enum ql_light {
@@ -47,6 +47,15 @@ enum ql_account {
 	QL_ACCOUNT_BUSY = 3,    /* conectando / comprobando */
 };
 
+/* consejo bajo el semaforo (Retransmision mejorada de Twitch) */
+enum ql_tip {
+	QL_TIP_NONE = 0,    /* no se muestra */
+	QL_TIP_OFFER = 1,   /* texto + botones "Activar" y "No mostrar mas" */
+	QL_TIP_INFO = 2,    /* solo texto (p. ej. "reinicia OBS para aplicarlo") */
+	QL_TIP_ACTIVATE = 1,
+	QL_TIP_HIDE = 2,
+};
+
 struct ql_dock_settings {
 	char channel[64]; /* canal de Twitch (vacio = el de la cuenta conectada) */
 	int auto_restart; /* reiniciar el directo si no hay calidades */
@@ -54,6 +63,7 @@ struct ql_dock_settings {
 	int wait_seconds; /* segundos tras empezar el directo antes de mirar */
 	int vod_delete;   /* borrar el directo guardado en Twitch si ha durado poco */
 	int vod_minutes;  /* ...menos de estos minutos (1-600) */
+	int hide_enhanced; /* no ofrecer la Retransmision mejorada */
 };
 
 /* informacion del directo, como la da y la recibe cada plataforma */
@@ -89,6 +99,8 @@ struct ql_dock_callbacks {
 	void (*category_search)(void *data, int plat, const char *query);
 	/* miniatura del directo (solo YouTube): ruta de la imagen en UTF-8 */
 	void (*thumbnail_set)(void *data, int plat, const char *path);
+	/* consejo de la Retransmision mejorada: QL_TIP_ACTIVATE / QL_TIP_HIDE */
+	void (*tip_action)(void *data, int action);
 	void *data;
 };
 
@@ -128,6 +140,9 @@ QL_UI_API void ql_dock_set_message(int abi, int plat, const char *message, int e
 typedef void (*ql_dock_set_message_fn)(int abi, int plat, const char *message, int error);
 
 /* Muestra el panel si esta oculto (primera instalacion). Hilo de la interfaz. */
+QL_UI_API void ql_dock_set_tip(int abi, int kind, const char *text);
+typedef void (*ql_dock_set_tip_fn)(int abi, int kind, const char *text);
+
 QL_UI_API void ql_dock_reveal(int abi);
 typedef void (*ql_dock_reveal_fn)(int abi);
 

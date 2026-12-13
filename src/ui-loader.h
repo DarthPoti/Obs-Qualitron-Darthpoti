@@ -13,6 +13,7 @@ struct ql_ui {
 	ql_dock_set_info_fn dock_set_info;
 	ql_dock_set_categories_fn dock_set_categories;
 	ql_dock_set_message_fn dock_set_message;
+	ql_dock_set_tip_fn dock_set_tip;
 	ql_guide_qt_show_fn guide_show;
 	ql_menu_add_fn menu_add;
 	ql_menu_remove_all_fn menu_remove_all;

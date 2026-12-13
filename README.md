@@ -34,7 +34,7 @@ Twitch no ofrece ninguna forma oficial de consultar las calidades de un directo.
 
 La página del reproductor la sirve el propio plugin solo para tu equipo (`http://localhost`, nunca hacia la red).
 
-**Consejo:** con **Enhanced Broadcasting** (OBS › Ajustes › Emisión) tu equipo envía las calidades y Twitch las muestra siempre, si tu tarjeta gráfica lo admite.
+**Consejo:** con **Enhanced Broadcasting** (Retransmisión mejorada, en OBS › Ajustes › Emisión) tu equipo envía las calidades y Twitch las muestra siempre, si tu tarjeta gráfica lo admite (NVIDIA GTX 900 / AMD RX 6000 o superior). Desde la 2.1, si la tienes desactivada, el panel de Qualitron te propone activarla con un clic (se aplica al reiniciar OBS).
 
 ## Instalación
 

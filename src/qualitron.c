@@ -78,6 +78,10 @@ static struct {
 	os_event_t *wake;
 
 	bool dock_added;
+	bool eb_restart_needed; /* la hemos activado: se aplica al reiniciar OBS */
+	int tip_kind;
+	char tip_text[512];
+	uint64_t tip_next; /* proxima revision del consejo */
 } q = {.mtx = PTHREAD_MUTEX_INITIALIZER};
 
 static obs_source_t *browser = NULL; /* solo desde el hilo de la interfaz */
@@ -144,6 +148,7 @@ static void load_settings(void)
 	obs_data_set_default_int(d, "espera_segundos", 2);
 	obs_data_set_default_bool(d, "borrar_directos_cortos", false);
 	obs_data_set_default_int(d, "borrar_directos_minutos", 5);
+	obs_data_set_default_bool(d, "ocultar_retransmision_mejorada", false);
 	snprintf(q.cfg.channel, sizeof(q.cfg.channel), "%s", obs_data_get_string(d, "canal"));
 	q.cfg.auto_restart = obs_data_get_bool(d, "reiniciar_auto");
 	q.cfg.max_restarts = (int)obs_data_get_int(d, "reinicios_max");
@@ -154,6 +159,7 @@ static void load_settings(void)
 		q.cfg.wait_seconds = 2;
 	q.cfg.vod_delete = obs_data_get_bool(d, "borrar_directos_cortos");
 	q.cfg.vod_minutes = (int)obs_data_get_int(d, "borrar_directos_minutos");
+	q.cfg.hide_enhanced = obs_data_get_bool(d, "ocultar_retransmision_mejorada");
 	if (q.cfg.vod_minutes < 1 || q.cfg.vod_minutes > 600)
 		q.cfg.vod_minutes = 5;
 	obs_data_release(d);
@@ -173,6 +179,7 @@ static void save_settings(void)
 		obs_data_set_int(d, "espera_segundos", q.cfg.wait_seconds);
 		obs_data_set_bool(d, "borrar_directos_cortos", q.cfg.vod_delete != 0);
 		obs_data_set_int(d, "borrar_directos_minutos", q.cfg.vod_minutes);
+		obs_data_set_bool(d, "ocultar_retransmision_mejorada", q.cfg.hide_enhanced != 0);
 		obs_data_save_json_safe(d, path, "tmp", "bak");
 		obs_data_release(d);
 	}
@@ -219,6 +226,99 @@ static bool output_is_twitch(void)
 	bool tw = strstr(name, "Twitch") || strstr(server, "twitch") || strstr(server, "live-video.net");
 	obs_data_release(s);
 	return tw;
+}
+
+/* ---------- Retransmision mejorada de Twitch (Enhanced Broadcasting) ----------
+ * Con ella el propio equipo crea las calidades y las hay desde el primer
+ * segundo. Es el ajuste "Stream1/EnableMultitrackVideo" del perfil de OBS
+ * (30.2 o posterior); Twitch decide al empezar el directo si el equipo vale y,
+ * si no, OBS ofrece emitir sin ella. OBS lo lee al preparar la salida, asi
+ * que tras activarlo hay que reiniciar OBS. */
+
+enum { EB_NA, EB_OFF, EB_ON };
+
+static int enhanced_state(void)
+{
+	if (obs_get_version() < MAKE_SEMANTIC_VERSION(30, 2, 0) || !output_is_twitch())
+		return EB_NA;
+	obs_service_t *svc = obs_frontend_get_streaming_service();
+	obs_data_t *s = svc ? obs_service_get_settings(svc) : NULL;
+	bool available = s && obs_data_has_user_value(s, "multitrack_video_configuration_url");
+	obs_data_release(s);
+	if (!available)
+		return EB_NA;
+	config_t *c = obs_frontend_get_profile_config();
+	return c && config_get_bool(c, "Stream1", "EnableMultitrackVideo") ? EB_ON : EB_OFF;
+}
+
+/* en el hilo de la interfaz (sin el candado) */
+static void ui_update_tip(void *param)
+{
+	(void)param;
+	if (q.stop)
+		return;
+	int st = enhanced_state();
+	pthread_mutex_lock(&q.mtx);
+	int kind = QL_TIP_NONE;
+	const char *key = NULL;
+	if (st == EB_ON && q.eb_restart_needed) {
+		kind = QL_TIP_INFO;
+		key = "Consejo.Reinicia";
+	} else if (st == EB_OFF && !q.cfg.hide_enhanced) {
+		kind = QL_TIP_OFFER;
+		key = q.light == QL_LIGHT_RED ? "Consejo.Rojo" : "Consejo.Texto";
+	}
+	const char *text = key ? T_(key) : "";
+	bool changed = kind != q.tip_kind || strcmp(text, q.tip_text) != 0;
+	q.tip_kind = kind;
+	snprintf(q.tip_text, sizeof(q.tip_text), "%s", text);
+	pthread_mutex_unlock(&q.mtx);
+	const struct ql_ui *ui = ql_ui_get();
+	static int logged = -1;
+	if (st != logged || changed)
+		blog(LOG_INFO, "[Qualitron] Retransmision mejorada: %s",
+		     st == EB_NA ? "no aplica" : st == EB_ON ? "activada" : kind ? "sin activar (consejo)" : "sin activar (oculto)");
+	logged = st;
+	if (changed && ui->dock_set_tip)
+		ui->dock_set_tip(QL_UI_ABI, kind, text);
+}
+
+static void ui_enable_enhanced(void *param)
+{
+	(void)param;
+	if (obs_frontend_streaming_active()) {
+		const struct ql_ui *ui = ql_ui_get();
+		if (ui->dock_set_tip)
+			ui->dock_set_tip(QL_UI_ABI, QL_TIP_OFFER, T_("Consejo.EnDirecto"));
+		pthread_mutex_lock(&q.mtx);
+		q.tip_text[0] = 0; /* que la proxima revision vuelva a poner el texto normal */
+		pthread_mutex_unlock(&q.mtx);
+		return;
+	}
+	config_t *c = obs_frontend_get_profile_config();
+	if (c) {
+		config_set_bool(c, "Stream1", "EnableMultitrackVideo", true);
+		config_save_safe(c, "tmp", NULL);
+		blog(LOG_INFO, "[Qualitron] Retransmision mejorada activada (se aplica al reiniciar OBS)");
+		pthread_mutex_lock(&q.mtx);
+		q.eb_restart_needed = true;
+		pthread_mutex_unlock(&q.mtx);
+	}
+	ui_update_tip(NULL);
+}
+
+static void cb_tip(void *data, int action)
+{
+	(void)data;
+	if (action == QL_TIP_ACTIVATE) {
+		ui_enable_enhanced(NULL); /* ya estamos en el hilo de la interfaz */
+	} else if (action == QL_TIP_HIDE) {
+		pthread_mutex_lock(&q.mtx);
+		q.cfg.hide_enhanced = 1;
+		save_settings();
+		pthread_mutex_unlock(&q.mtx);
+		ui_update_tip(NULL);
+	}
 }
 
 /* ---------- estado y panel ---------- */
@@ -575,6 +675,10 @@ static void *timer_thread(void *arg)
 			set_status(QL_LIGHT_RESTART, T_("Estado.Parando"), "", false, true);
 			obs_queue_task(OBS_TASK_UI, ui_stop_stream, NULL, false);
 		}
+		if (now >= q.tip_next) {
+			q.tip_next = now + 10 * SEC;
+			obs_queue_task(OBS_TASK_UI, ui_update_tip, NULL, false);
+		}
 		if (q.start_at && now >= q.start_at) {
 			q.start_at = 0;
 			q.we_started = true;
@@ -627,7 +731,9 @@ static void cb_settings(void *data, const struct ql_dock_settings *s)
 {
 	(void)data;
 	pthread_mutex_lock(&q.mtx);
+	int hide = q.cfg.hide_enhanced; /* el panel no lo manda: se guarda aparte */
 	q.cfg = *s;
+	q.cfg.hide_enhanced = hide;
 	q.cfg.channel[sizeof(q.cfg.channel) - 1] = 0;
 	if (q.cfg.vod_minutes < 1 || q.cfg.vod_minutes > 600)
 		q.cfg.vod_minutes = 5;
@@ -764,6 +870,9 @@ static void on_event(enum obs_frontend_event ev, void *data)
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
 		/* para las pruebas automaticas (CI): comprobar nada mas abrir OBS */
 		/* QUALITRON_PRUEBA_COMPROBAR=segundos: comprobar al abrir OBS */
+		/* QUALITRON_PRUEBA_RETRANSMISION=1: pulsar "Activar" del consejo */
+		if (getenv("QUALITRON_PRUEBA_RETRANSMISION"))
+			obs_queue_task(OBS_TASK_UI, ui_enable_enhanced, NULL, false);
 		if (getenv("QUALITRON_PRUEBA_COMPROBAR")) {
 			int secs = atoi(getenv("QUALITRON_PRUEBA_COMPROBAR"));
 			schedule_check(secs > 0 ? secs : 1);
@@ -812,6 +921,7 @@ static void add_dock(void)
 		.info_save = cb_info_save,
 		.category_search = cb_info_search,
 		.thumbnail_set = cb_thumbnail,
+		.tip_action = cb_tip,
 	};
 	void *w = ui->dock_create(QL_UI_ABI, footer.array, &q.cfg, &cb);
 	dstr_free(&footer);
