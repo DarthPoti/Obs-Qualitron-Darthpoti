@@ -1,7 +1,8 @@
 # Historial de cambios de Qualitron by DarthPoti
 
-## 2.1.0 - 2026-12-12
+## 2.1.0 - 2026-12-13
 
+- **Nuevo: varias cuentas por plataforma.** Si emites a más de un canal de Twitch, Kick o YouTube a la vez, cada pestaña tiene un selector «Cuenta» con «+ Añadir otra cuenta» (hasta 4 por plataforma). Cada cuenta tiene su propio título, categoría y etiquetas (en YouTube también miniatura y «Hecho para niños»), así cada transmisión saliente lleva lo suyo. El semáforo de calidades sigue mirando la cuenta principal de Twitch.
 - **Nuevo: botón para activar la Retransmisión mejorada de Twitch (Enhanced Broadcasting).** Si emites en Twitch con OBS 30.2 o posterior y la tienes desactivada, el panel te lo propone y la activa con un clic (se aplica al reiniciar OBS). Con ella tu equipo crea las calidades y las hay desde el primer segundo, sin reiniciar el directo. Necesita gráfica NVIDIA GTX 900 o superior o AMD RX 6000 o superior; Twitch lo comprueba al empezar y, si tu equipo no vale, OBS ofrece emitir sin ella. El reinicio automático queda como plan B. Si no la quieres, pulsa «No mostrar más».
 
 ## 2.0.0 - 2026-12-08

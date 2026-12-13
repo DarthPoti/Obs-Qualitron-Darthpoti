@@ -9,12 +9,13 @@
 
 void ql_twitch_init(void);
 void ql_twitch_shutdown(void);
-void ql_twitch_connect(void);
-void ql_twitch_cancel(void);
-void ql_twitch_disconnect(void);
-void ql_twitch_reload(void);
-void ql_twitch_save(const struct ql_stream_info *info);
-void ql_twitch_search(const char *query);
+void ql_twitch_connect(int acc);
+void ql_twitch_cancel(int acc);
+void ql_twitch_disconnect(int acc);
+void ql_twitch_reload(int acc);
+void ql_twitch_save(int acc, const struct ql_stream_info *info);
+/* acc: 0 = cuenta principal (la del semaforo), hasta QL_MAX_ACCOUNTS-1 */
+void ql_twitch_search(int acc, const char *query);
 /* el directo ha empezado o acabado */
 void ql_twitch_stream_changed(void);
 /* opcion "borrar el directo guardado si dura menos de X minutos" (pide el

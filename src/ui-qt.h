@@ -20,7 +20,7 @@ extern "C" {
 #define QL_UI_API
 #endif
 
-#define QL_UI_ABI 5
+#define QL_UI_ABI 6
 
 /* luces del semaforo */
 enum ql_light {
@@ -38,6 +38,15 @@ enum ql_platform {
 	QL_PLAT_YOUTUBE = 2,
 	QL_PLAT_COUNT = 3,
 };
+
+/* Varias cuentas por plataforma: cada una es un "hueco" (slot) del panel.
+ * slot = plataforma + QL_PLAT_COUNT * cuenta (cuenta 0 = la principal).
+ * Las funciones y avisos de abajo que llevan "plat" reciben el slot. */
+#define QL_MAX_ACCOUNTS 4
+#define QL_SLOT(plat, acc) ((plat) + QL_PLAT_COUNT * (acc))
+#define QL_SLOT_PLAT(slot) ((slot) % QL_PLAT_COUNT)
+#define QL_SLOT_ACC(slot) ((slot) / QL_PLAT_COUNT)
+#define QL_SLOT_COUNT (QL_PLAT_COUNT * QL_MAX_ACCOUNTS)
 
 /* cuenta de cada plataforma */
 enum ql_account {

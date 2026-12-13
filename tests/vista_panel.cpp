@@ -3,6 +3,7 @@
  * Copyright (C) 2026 DarthPoti. SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../src/ui-qt.h"
 #include <QApplication>
+#include <QComboBox>
 #include <QPalette>
 #include <QFile>
 #include <QHash>
@@ -129,5 +130,26 @@ int main(int argc, char **argv)
 	shot("13-consejo");
 	ql_dock_set_tip(QL_UI_ABI, QL_TIP_INFO, text("Consejo.Reinicia"));
 	shot("14-consejo-reinicia");
+	/* varias cuentas: segunda cuenta de Kick */
+	ql_dock_set_tip(QL_UI_ABI, QL_TIP_NONE, "");
+	ql_dock_update(QL_UI_ABI, QL_LIGHT_GREEN, text("Estado.Verde"), "1080p60 (original) · 720p60 · 480p · 360p · 160p", 0, 0);
+	tabs->setCurrentIndex(QL_PLAT_KICK);
+	shot("15-kick-cuentas");
+	QComboBox *acc = nullptr;
+	for (QComboBox *c : w->findChildren<QComboBox *>())
+		if (c->isVisible() && c->itemData(c->count() - 1).toInt() == -1)
+			acc = c;
+	if (acc) {
+		emit acc->activated(acc->count() - 1);
+		shot("16-kick-anadir");
+	}
+	ql_dock_set_account(QL_UI_ABI, QL_SLOT(QL_PLAT_KICK, 1), QL_ACCOUNT_ON, "otrocanal", "", "", "");
+	ql_stream_info k2 = {};
+	strcpy(k2.title, "Segundo canal: torneo en directo");
+	strcpy(k2.category, "Fortnite");
+	strcpy(k2.category_id, "5");
+	strcpy(k2.tags, "Torneo");
+	ql_dock_set_info(QL_UI_ABI, QL_SLOT(QL_PLAT_KICK, 1), &k2);
+	shot("17-kick-segunda");
 	return 0;
 }

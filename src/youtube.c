@@ -37,12 +37,14 @@
 #define SCOPE "https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube"
 #define FORM "Content-Type: application/x-www-form-urlencoded\r\n"
 
-static struct ql_plat yp;
+static struct ql_plat yps[QL_MAX_ACCOUNTS];
+static char yt_files[QL_MAX_ACCOUNTS][32];
+static char yt_videos[QL_MAX_ACCOUNTS][32]; /* directo que se esta editando en cada cuenta */
+#define VIDEO_ID(p) ((char *)(p)->extra)
 
-/* directo que se esta editando */
+/* categorias que se pueden elegir (iguales para todas las cuentas) */
 static struct {
-	char video_id[32];
-	struct dstr names, ids; /* categorias que se pueden elegir */
+	struct dstr names, ids;
 	char cats_lang[16];
 } yt;
 
@@ -396,7 +398,7 @@ static void yt_reload(struct ql_plat *p, bool quiet)
 	struct ql_stream_info in;
 	memset(&in, 0, sizeof(in));
 	if (!id[0]) {
-		yt.video_id[0] = 0;
+		VIDEO_ID(p)[0] = 0;
 		in.no_target = 1;
 		ql_plat_ui_info(p, &in);
 		return;
@@ -409,7 +411,7 @@ static void yt_reload(struct ql_plat *p, bool quiet)
 		bfree(res);
 		return;
 	}
-	snprintf(yt.video_id, sizeof(yt.video_id), "%s", id);
+	snprintf(VIDEO_ID(p), sizeof(yt_videos[0]), "%s", id);
 	obs_data_t *sn = obs_data_get_obj(v, "snippet");
 	obs_data_t *stt = obs_data_get_obj(v, "status");
 	obs_data_t *lsd = obs_data_get_obj(v, "liveStreamingDetails");
@@ -472,7 +474,7 @@ static void raw_tags(const char *res, struct dstr *out)
 
 static void yt_save(struct ql_plat *p, struct ql_stream_info *in)
 {
-	if (!yt.video_id[0]) {
+	if (!VIDEO_ID(p)[0]) {
 		ql_plat_ui_message(p, T_("YouTube.SinDirecto"), true);
 		return;
 	}
@@ -497,7 +499,7 @@ static void yt_save(struct ql_plat *p, struct ql_stream_info *in)
 	/* volver a leer el video: videos.update borra lo que no se manda
 	 * (descripcion, etiquetas, privacidad...), asi que se copia todo */
 	long st = 0;
-	char *res = read_video(p, yt.video_id, &st);
+	char *res = read_video(p, VIDEO_ID(p), &st);
 	obs_data_t *v = st == 200 ? video_item(res) : NULL;
 	if (!v) {
 		show_error(p, st, res);
@@ -510,7 +512,7 @@ static void yt_save(struct ql_plat *p, struct ql_stream_info *in)
 	raw_tags(res, &tags);
 
 	struct dstr json = {0};
-	dstr_printf(&json, "{\"id\":\"%s\",\"snippet\":{\"title\":\"", yt.video_id);
+	dstr_printf(&json, "{\"id\":\"%s\",\"snippet\":{\"title\":\"", VIDEO_ID(p));
 	ql_json_escape(&json, in->title);
 	dstr_catf(&json, "\",\"categoryId\":\"%s\"",
 		  in->category_id[0] ? in->category_id : (sn ? obs_data_get_string(sn, "categoryId") : "20"));
@@ -575,7 +577,7 @@ static void *read_file(const char *path, size_t *len)
 
 static void yt_thumbnail(struct ql_plat *p, const char *path)
 {
-	if (!yt.video_id[0]) {
+	if (!VIDEO_ID(p)[0]) {
 		ql_plat_ui_message(p, T_("YouTube.SinDirecto"), true);
 		return;
 	}
@@ -604,7 +606,7 @@ static void yt_thumbnail(struct ql_plat *p, const char *path)
 	ql_plat_ui_message(p, T_("YouTube.Miniatura.Subiendo"), false);
 	struct dstr url = {0};
 	dstr_printf(&url, "https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=%s&uploadType=media",
-		    yt.video_id);
+		    VIDEO_ID(p));
 	long st = 0;
 	char *res = ql_plat_api_bin(p, "POST", url.array, type, img, len, &st);
 	dstr_free(&url);
@@ -636,43 +638,60 @@ static const struct ql_plat_ops yt_ops = {
 
 void ql_youtube_init(void)
 {
-	memset(&yp, 0, sizeof(yp));
 	memset(&yt, 0, sizeof(yt));
-	yp.id = QL_PLAT_YOUTUBE;
-	yp.name = "YouTube";
-	yp.prefix = "YouTube.";
-	yp.file = "cuenta-youtube.json";
-	yp.ops = &yt_ops;
-	yp.live_periodic = false;
-	yp.live_delay_s = 25; /* YouTube tarda en pasar el directo a "en vivo" */
-	snprintf(yp.client_id, sizeof(yp.client_id), "%s", QUALITRON_YOUTUBE_CLIENT_ID);
-#ifdef QL_SECRET_YOUTUBE_LEN
-	ql_unmix(QL_SECRET_YOUTUBE, QL_SECRET_YOUTUBE_LEN, yp.secret, sizeof(yp.secret));
-#endif
+	char own_id[160] = "", own_sec[160] = "";
 	char *path = obs_module_config_path("ajustes.json");
 	obs_data_t *d = path ? obs_data_create_from_json_file(path) : NULL;
 	if (d) {
 		const char *id = obs_data_get_string(d, "youtube_client_id");
 		const char *sec = obs_data_get_string(d, "youtube_client_secret");
 		if (*id && *sec) {
-			snprintf(yp.client_id, sizeof(yp.client_id), "%s", id);
-			snprintf(yp.secret, sizeof(yp.secret), "%s", sec);
+			snprintf(own_id, sizeof(own_id), "%s", id);
+			snprintf(own_sec, sizeof(own_sec), "%s", sec);
 		}
 		obs_data_release(d);
 	}
 	bfree(path);
-	ql_plat_start(&yp);
+	for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+		struct ql_plat *yp = &yps[a];
+		memset(yp, 0, sizeof(*yp));
+		yt_videos[a][0] = 0;
+		yp->id = QL_SLOT(QL_PLAT_YOUTUBE, a);
+		yp->name = "YouTube";
+		yp->prefix = "YouTube.";
+		if (a == 0)
+			snprintf(yt_files[a], sizeof(yt_files[a]), "cuenta-youtube.json");
+		else
+			snprintf(yt_files[a], sizeof(yt_files[a]), "cuenta-youtube-%d.json", a + 1);
+		yp->file = yt_files[a];
+		yp->ops = &yt_ops;
+		yp->extra = yt_videos[a];
+		yp->live_periodic = false;
+		yp->live_delay_s = 25; /* YouTube tarda en pasar el directo a "en vivo" */
+		snprintf(yp->client_id, sizeof(yp->client_id), "%s", QUALITRON_YOUTUBE_CLIENT_ID);
+#ifdef QL_SECRET_YOUTUBE_LEN
+		ql_unmix(QL_SECRET_YOUTUBE, QL_SECRET_YOUTUBE_LEN, yp->secret, sizeof(yp->secret));
+#endif
+		if (own_id[0]) {
+			snprintf(yp->client_id, sizeof(yp->client_id), "%s", own_id);
+			snprintf(yp->secret, sizeof(yp->secret), "%s", own_sec);
+		}
+		ql_plat_start(yp);
+	}
+	memset(own_sec, 0, sizeof(own_sec));
 }
 
 void ql_youtube_shutdown(void)
 {
-	ql_plat_stop(&yp);
-	memset(yp.secret, 0, sizeof(yp.secret));
+	for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+		ql_plat_stop(&yps[a]);
+		memset(yps[a].secret, 0, sizeof(yps[a].secret));
+	}
 	dstr_free(&yt.names);
 	dstr_free(&yt.ids);
 }
 
-struct ql_plat *ql_youtube(void)
+struct ql_plat *ql_youtube(int acc)
 {
-	return &yp;
+	return acc >= 0 && acc < QL_MAX_ACCOUNTS ? &yps[acc] : NULL;
 }

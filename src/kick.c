@@ -37,7 +37,8 @@
 #define SCOPES "user:read channel:read channel:write"
 #define FORM "Content-Type: application/x-www-form-urlencoded\r\n"
 
-static struct ql_plat kp;
+static struct ql_plat kps[QL_MAX_ACCOUNTS];
+static char kick_files[QL_MAX_ACCOUNTS][32];
 
 /* ---------- utilidades ---------- */
 
@@ -57,12 +58,12 @@ static obs_data_t *first_item(obs_data_t *d)
 	return it;
 }
 
-static bool take_tokens(const char *res)
+static bool take_tokens(struct ql_plat *p, const char *res)
 {
 	obs_data_t *t = ql_json(res);
 	bool ok = t && *obs_data_get_string(t, "access_token");
 	if (ok)
-		ql_plat_set_tokens(&kp, obs_data_get_string(t, "access_token"), obs_data_get_string(t, "refresh_token"));
+		ql_plat_set_tokens(p, obs_data_get_string(t, "access_token"), obs_data_get_string(t, "refresh_token"));
 	obs_data_release(t);
 	return ok;
 }
@@ -83,7 +84,7 @@ static bool kick_refresh(struct ql_plat *p)
 	bfree(rt);
 	bfree(sec);
 	dstr_free(&body);
-	bool ok = st == 200 && take_tokens(res);
+	bool ok = st == 200 && take_tokens(p, res);
 	bfree(res);
 	if (!ok && st >= 400 && st < 500) {
 		blog(LOG_INFO, "[Qualitron] la conexion con Kick ha caducado");
@@ -213,7 +214,7 @@ static void kick_connect(struct ql_plat *p)
 	long st = 0;
 	char *res = ql_http("POST", ID_URL "/token", FORM, body.array, &st);
 	dstr_free(&body);
-	bool ok = st == 200 && take_tokens(res);
+	bool ok = st == 200 && take_tokens(p, res);
 	if (!ok)
 		log_error("/token", st, st == 200 ? "" : res);
 	bfree(res);
@@ -438,41 +439,56 @@ static const struct ql_plat_ops kick_ops = {
 
 void ql_kick_init(void)
 {
-	memset(&kp, 0, sizeof(kp));
-	kp.id = QL_PLAT_KICK;
-	kp.name = "Kick";
-	kp.prefix = "Kick.";
-	kp.file = "cuenta-kick.json";
-	kp.ops = &kick_ops;
-	kp.live_periodic = true;
-	kp.live_delay_s = 10;
-	snprintf(kp.client_id, sizeof(kp.client_id), "%s", QUALITRON_KICK_CLIENT_ID);
-#ifdef QL_SECRET_KICK_LEN
-	ql_unmix(QL_SECRET_KICK, QL_SECRET_KICK_LEN, kp.secret, sizeof(kp.secret));
-#endif
 	/* app de Kick propia (opcional) en ajustes.json */
+	char own_id[160] = "", own_sec[160] = "";
 	char *path = obs_module_config_path("ajustes.json");
 	obs_data_t *d = path ? obs_data_create_from_json_file(path) : NULL;
 	if (d) {
 		const char *id = obs_data_get_string(d, "kick_client_id");
 		const char *sec = obs_data_get_string(d, "kick_client_secret");
 		if (*id && *sec) {
-			snprintf(kp.client_id, sizeof(kp.client_id), "%s", id);
-			snprintf(kp.secret, sizeof(kp.secret), "%s", sec);
+			snprintf(own_id, sizeof(own_id), "%s", id);
+			snprintf(own_sec, sizeof(own_sec), "%s", sec);
 		}
 		obs_data_release(d);
 	}
 	bfree(path);
-	ql_plat_start(&kp);
+	for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+		struct ql_plat *kp = &kps[a];
+		memset(kp, 0, sizeof(*kp));
+		kp->id = QL_SLOT(QL_PLAT_KICK, a);
+		kp->name = "Kick";
+		kp->prefix = "Kick.";
+		if (a == 0)
+			snprintf(kick_files[a], sizeof(kick_files[a]), "cuenta-kick.json");
+		else
+			snprintf(kick_files[a], sizeof(kick_files[a]), "cuenta-kick-%d.json", a + 1);
+		kp->file = kick_files[a];
+		kp->ops = &kick_ops;
+		kp->live_periodic = true;
+		kp->live_delay_s = 10;
+		snprintf(kp->client_id, sizeof(kp->client_id), "%s", QUALITRON_KICK_CLIENT_ID);
+#ifdef QL_SECRET_KICK_LEN
+		ql_unmix(QL_SECRET_KICK, QL_SECRET_KICK_LEN, kp->secret, sizeof(kp->secret));
+#endif
+		if (own_id[0]) {
+			snprintf(kp->client_id, sizeof(kp->client_id), "%s", own_id);
+			snprintf(kp->secret, sizeof(kp->secret), "%s", own_sec);
+		}
+		ql_plat_start(kp);
+	}
+	memset(own_sec, 0, sizeof(own_sec));
 }
 
 void ql_kick_shutdown(void)
 {
-	ql_plat_stop(&kp);
-	memset(kp.secret, 0, sizeof(kp.secret));
+	for (int a = 0; a < QL_MAX_ACCOUNTS; a++) {
+		ql_plat_stop(&kps[a]);
+		memset(kps[a].secret, 0, sizeof(kps[a].secret));
+	}
 }
 
-struct ql_plat *ql_kick(void)
+struct ql_plat *ql_kick(int acc)
 {
-	return &kp;
+	return acc >= 0 && acc < QL_MAX_ACCOUNTS ? &kps[acc] : NULL;
 }
