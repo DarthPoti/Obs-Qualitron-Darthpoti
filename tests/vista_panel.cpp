@@ -56,7 +56,7 @@ int main(int argc, char **argv)
 	s.wait_seconds = 2;
 	ql_dock_callbacks cb = {};
 	cb.text = text;
-	QWidget *w = (QWidget *)ql_dock_create(QL_UI_ABI, "Qualitron 2.1.0 by DarthPoti", &s, &cb);
+	QWidget *w = (QWidget *)ql_dock_create(QL_UI_ABI, "Qualitron 2.1.1 by DarthPoti", &s, &cb);
 	w->resize(340, 640);
 	w->show();
 	QString out = argv[2];
@@ -146,7 +146,7 @@ int main(int argc, char **argv)
 	ql_dock_set_account(QL_UI_ABI, QL_SLOT(QL_PLAT_KICK, 1), QL_ACCOUNT_ON, "otrocanal", "", "", "");
 	ql_stream_info k2 = {};
 	strcpy(k2.title, "Segundo canal: torneo en directo");
-	strcpy(k2.category, "Fortnite");
+	strcpy(k2.category, "Music");
 	strcpy(k2.category_id, "5");
 	strcpy(k2.tags, "Torneo");
 	ql_dock_set_info(QL_UI_ABI, QL_SLOT(QL_PLAT_KICK, 1), &k2);
