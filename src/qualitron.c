@@ -40,7 +40,7 @@
 #define WAIT_LIVE_S 90      /* lo que la pagina sigue esperando a que Twitch te vea en directo */
 #define PAGE_WAIT_S 10      /* lo que puede tardar en abrirse la pagina del comprobador */
 #define CHECK_LIMIT_S 60    /* lo maximo que se espera al reproductor (en algunos Mac tarda 25 s en arrancar) */
-#define RECHECK_S 15         /* segunda mirada antes de dar el rojo */
+#define RECHECK_S 3          /* segunda mirada antes de dar el rojo (antes 15 s; pedido 2.1.2) */
 #define RESTART_COUNTDOWN_S 1 /* reinicio automatico casi inmediato (pedido para la 2.0) */
 #define RESTART_PAUSE_S 5    /* pausa entre parar y volver a empezar */
 

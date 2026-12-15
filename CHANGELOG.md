@@ -1,5 +1,9 @@
 # Historial de cambios de Qualitron by DarthPoti
 
+## 2.1.2 - 2026-12-15
+
+- **Reinicio más rápido cuando no hay calidades.** Antes de dar el rojo, Qualitron vuelve a mirar a los 3 segundos (antes esperaba 15). En total, el directo sin calidades se reinicia unos 12 segundos antes.
+
 ## 2.1.1 - 2026-12-13
 
 - El acceso a YouTube (beta) se pide ahora en **darthpoti@codepoti.com**, el correo de contacto de CodePoti.
