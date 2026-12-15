@@ -56,7 +56,7 @@ int main(int argc, char **argv)
 	s.wait_seconds = 2;
 	ql_dock_callbacks cb = {};
 	cb.text = text;
-	QWidget *w = (QWidget *)ql_dock_create(QL_UI_ABI, "Qualitron 2.1.1 by DarthPoti", &s, &cb);
+	QWidget *w = (QWidget *)ql_dock_create(QL_UI_ABI, "Qualitron 2.1.2 by DarthPoti", &s, &cb);
 	w->resize(340, 640);
 	w->show();
 	QString out = argv[2];
